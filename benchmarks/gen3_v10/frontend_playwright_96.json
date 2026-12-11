@@ -1,0 +1,1007 @@
+{
+  "total": 96,
+  "passed": 38,
+  "pass_rate": 0.3958,
+  "mean_reward": 0.5438,
+  "anti_slop_clean_rate": 0.625,
+  "wcag_clean_rate": 0.5104,
+  "mean_gen_tokens": 2659.5,
+  "gen_sec": 992.6,
+  "eval_sec": 64.1,
+  "by_track": {
+    "html_css_layout": {
+      "passed": 0,
+      "total": 24,
+      "pass_rate": 0.0,
+      "mean_reward": 0.2875,
+      "anti_slop_clean_rate": 0.5,
+      "wcag_clean_rate": 0.25
+    },
+    "react_tsx_interactive": {
+      "passed": 0,
+      "total": 24,
+      "pass_rate": 0.0,
+      "mean_reward": 0.2281,
+      "anti_slop_clean_rate": 0.375,
+      "wcag_clean_rate": 0.1667
+    },
+    "screenshot_to_ui": {
+      "passed": 23,
+      "total": 24,
+      "pass_rate": 0.9583,
+      "mean_reward": 0.9049,
+      "anti_slop_clean_rate": 0.9167,
+      "wcag_clean_rate": 0.6667
+    },
+    "visual_debug_fix": {
+      "passed": 15,
+      "total": 24,
+      "pass_rate": 0.625,
+      "mean_reward": 0.7546,
+      "anti_slop_clean_rate": 0.7083,
+      "wcag_clean_rate": 0.9583
+    }
+  },
+  "per_item": [
+    {
+      "task_id": "g3_layout_ho_000",
+      "track": "html_css_layout",
+      "passed": false,
+      "reward": 0.54,
+      "anti_slop_clean": false,
+      "wcag_clean": false,
+      "gen_tokens": 3850,
+      "error": ""
+    },
+    {
+      "task_id": "g3_layout_ho_001",
+      "track": "html_css_layout",
+      "passed": false,
+      "reward": 0.58,
+      "anti_slop_clean": true,
+      "wcag_clean": false,
+      "gen_tokens": 4010,
+      "error": ""
+    },
+    {
+      "task_id": "g3_layout_ho_002",
+      "track": "html_css_layout",
+      "passed": false,
+      "reward": 0.64,
+      "anti_slop_clean": true,
+      "wcag_clean": true,
+      "gen_tokens": 3444,
+      "error": ""
+    },
+    {
+      "task_id": "g3_layout_ho_003",
+      "track": "html_css_layout",
+      "passed": false,
+      "reward": 0.0,
+      "anti_slop_clean": false,
+      "wcag_clean": false,
+      "gen_tokens": 4096,
+      "error": "no_code_block_after_think"
+    },
+    {
+      "task_id": "g3_layout_ho_004",
+      "track": "html_css_layout",
+      "passed": false,
+      "reward": 0.05,
+      "anti_slop_clean": true,
+      "wcag_clean": false,
+      "gen_tokens": 3884,
+      "error": ""
+    },
+    {
+      "task_id": "g3_layout_ho_005",
+      "track": "html_css_layout",
+      "passed": false,
+      "reward": 0.65,
+      "anti_slop_clean": true,
+      "wcag_clean": false,
+      "gen_tokens": 3363,
+      "error": ""
+    },
+    {
+      "task_id": "g3_layout_ho_006",
+      "track": "html_css_layout",
+      "passed": false,
+      "reward": 0.0,
+      "anti_slop_clean": false,
+      "wcag_clean": false,
+      "gen_tokens": 4096,
+      "error": "no_code_block_after_think"
+    },
+    {
+      "task_id": "g3_layout_ho_007",
+      "track": "html_css_layout",
+      "passed": false,
+      "reward": 0.4,
+      "anti_slop_clean": true,
+      "wcag_clean": false,
+      "gen_tokens": 3123,
+      "error": ""
+    },
+    {
+      "task_id": "g3_layout_ho_008",
+      "track": "html_css_layout",
+      "passed": false,
+      "reward": 0.0,
+      "anti_slop_clean": false,
+      "wcag_clean": false,
+      "gen_tokens": 4096,
+      "error": "no_code_block_after_think"
+    },
+    {
+      "task_id": "g3_layout_ho_009",
+      "track": "html_css_layout",
+      "passed": false,
+      "reward": 0.05,
+      "anti_slop_clean": true,
+      "wcag_clean": true,
+      "gen_tokens": 3807,
+      "error": ""
+    },
+    {
+      "task_id": "g3_layout_ho_010",
+      "track": "html_css_layout",
+      "passed": false,
+      "reward": 0.64,
+      "anti_slop_clean": true,
+      "wcag_clean": false,
+      "gen_tokens": 3030,
+      "error": ""
+    },
+    {
+      "task_id": "g3_layout_ho_011",
+      "track": "html_css_layout",
+      "passed": false,
+      "reward": 0.0,
+      "anti_slop_clean": false,
+      "wcag_clean": false,
+      "gen_tokens": 4096,
+      "error": "no_code_block_after_think"
+    },
+    {
+      "task_id": "g3_layout_ho_012",
+      "track": "html_css_layout",
+      "passed": false,
+      "reward": 0.31,
+      "anti_slop_clean": true,
+      "wcag_clean": false,
+      "gen_tokens": 3873,
+      "error": ""
+    },
+    {
+      "task_id": "g3_layout_ho_013",
+      "track": "html_css_layout",
+      "passed": false,
+      "reward": 0.55,
+      "anti_slop_clean": false,
+      "wcag_clean": true,
+      "gen_tokens": 3479,
+      "error": ""
+    },
+    {
+      "task_id": "g3_layout_ho_014",
+      "track": "html_css_layout",
+      "passed": false,
+      "reward": 0.46,
+      "anti_slop_clean": true,
+      "wcag_clean": true,
+      "gen_tokens": 3047,
+      "error": ""
+    },
+    {
+      "task_id": "g3_layout_ho_015",
+      "track": "html_css_layout",
+      "passed": false,
+      "reward": 0.0,
+      "anti_slop_clean": false,
+      "wcag_clean": false,
+      "gen_tokens": 4096,
+      "error": "no_code_block_after_think"
+    },
+    {
+      "task_id": "g3_layout_ho_016",
+      "track": "html_css_layout",
+      "passed": false,
+      "reward": 0.17,
+      "anti_slop_clean": false,
+      "wcag_clean": false,
+      "gen_tokens": 3945,
+      "error": ""
+    },
+    {
+      "task_id": "g3_layout_ho_017",
+      "track": "html_css_layout",
+      "passed": false,
+      "reward": 0.55,
+      "anti_slop_clean": true,
+      "wcag_clean": true,
+      "gen_tokens": 2534,
+      "error": ""
+    },
+    {
+      "task_id": "g3_layout_ho_018",
+      "track": "html_css_layout",
+      "passed": false,
+      "reward": 0.0,
+      "anti_slop_clean": false,
+      "wcag_clean": false,
+      "gen_tokens": 4096,
+      "error": "no_code_block_after_think"
+    },
+    {
+      "task_id": "g3_layout_ho_019",
+      "track": "html_css_layout",
+      "passed": false,
+      "reward": 0.4,
+      "anti_slop_clean": true,
+      "wcag_clean": false,
+      "gen_tokens": 3213,
+      "error": ""
+    },
+    {
+      "task_id": "g3_layout_ho_020",
+      "track": "html_css_layout",
+      "passed": false,
+      "reward": 0.65,
+      "anti_slop_clean": true,
+      "wcag_clean": true,
+      "gen_tokens": 3451,
+      "error": ""
+    },
+    {
+      "task_id": "g3_layout_ho_021",
+      "track": "html_css_layout",
+      "passed": false,
+      "reward": 0.0,
+      "anti_slop_clean": false,
+      "wcag_clean": false,
+      "gen_tokens": 4096,
+      "error": "no_code_block_after_think"
+    },
+    {
+      "task_id": "g3_layout_ho_022",
+      "track": "html_css_layout",
+      "passed": false,
+      "reward": 0.26,
+      "anti_slop_clean": false,
+      "wcag_clean": false,
+      "gen_tokens": 2801,
+      "error": ""
+    },
+    {
+      "task_id": "g3_layout_ho_023",
+      "track": "html_css_layout",
+      "passed": false,
+      "reward": 0.0,
+      "anti_slop_clean": false,
+      "wcag_clean": false,
+      "gen_tokens": 4096,
+      "error": "no_code_block_after_think"
+    },
+    {
+      "task_id": "g3_react_ho_000",
+      "track": "react_tsx_interactive",
+      "passed": false,
+      "reward": 0.05,
+      "anti_slop_clean": true,
+      "wcag_clean": true,
+      "gen_tokens": 3829,
+      "error": ""
+    },
+    {
+      "task_id": "g3_react_ho_001",
+      "track": "react_tsx_interactive",
+      "passed": false,
+      "reward": 0.0,
+      "anti_slop_clean": false,
+      "wcag_clean": false,
+      "gen_tokens": 3268,
+      "error": ""
+    },
+    {
+      "task_id": "g3_react_ho_002",
+      "track": "react_tsx_interactive",
+      "passed": false,
+      "reward": 0.545,
+      "anti_slop_clean": false,
+      "wcag_clean": false,
+      "gen_tokens": 3215,
+      "error": ""
+    },
+    {
+      "task_id": "g3_react_ho_003",
+      "track": "react_tsx_interactive",
+      "passed": false,
+      "reward": 0.0,
+      "anti_slop_clean": false,
+      "wcag_clean": false,
+      "gen_tokens": 2576,
+      "error": ""
+    },
+    {
+      "task_id": "g3_react_ho_004",
+      "track": "react_tsx_interactive",
+      "passed": false,
+      "reward": 0.05,
+      "anti_slop_clean": true,
+      "wcag_clean": true,
+      "gen_tokens": 3834,
+      "error": ""
+    },
+    {
+      "task_id": "g3_react_ho_005",
+      "track": "react_tsx_interactive",
+      "passed": false,
+      "reward": 0.53,
+      "anti_slop_clean": true,
+      "wcag_clean": false,
+      "gen_tokens": 3343,
+      "error": ""
+    },
+    {
+      "task_id": "g3_react_ho_006",
+      "track": "react_tsx_interactive",
+      "passed": false,
+      "reward": 0.59,
+      "anti_slop_clean": false,
+      "wcag_clean": false,
+      "gen_tokens": 3091,
+      "error": ""
+    },
+    {
+      "task_id": "g3_react_ho_007",
+      "track": "react_tsx_interactive",
+      "passed": false,
+      "reward": 0.0,
+      "anti_slop_clean": false,
+      "wcag_clean": false,
+      "gen_tokens": 2237,
+      "error": ""
+    },
+    {
+      "task_id": "g3_react_ho_008",
+      "track": "react_tsx_interactive",
+      "passed": false,
+      "reward": 0.0,
+      "anti_slop_clean": false,
+      "wcag_clean": false,
+      "gen_tokens": 4096,
+      "error": "no_code_block_after_think"
+    },
+    {
+      "task_id": "g3_react_ho_009",
+      "track": "react_tsx_interactive",
+      "passed": false,
+      "reward": 0.65,
+      "anti_slop_clean": true,
+      "wcag_clean": false,
+      "gen_tokens": 2900,
+      "error": ""
+    },
+    {
+      "task_id": "g3_react_ho_010",
+      "track": "react_tsx_interactive",
+      "passed": false,
+      "reward": 0.0,
+      "anti_slop_clean": false,
+      "wcag_clean": false,
+      "gen_tokens": 3649,
+      "error": ""
+    },
+    {
+      "task_id": "g3_react_ho_011",
+      "track": "react_tsx_interactive",
+      "passed": false,
+      "reward": 0.0,
+      "anti_slop_clean": false,
+      "wcag_clean": false,
+      "gen_tokens": 2049,
+      "error": ""
+    },
+    {
+      "task_id": "g3_react_ho_012",
+      "track": "react_tsx_interactive",
+      "passed": false,
+      "reward": 0.0,
+      "anti_slop_clean": false,
+      "wcag_clean": false,
+      "gen_tokens": 4096,
+      "error": "no_code_block_after_think"
+    },
+    {
+      "task_id": "g3_react_ho_013",
+      "track": "react_tsx_interactive",
+      "passed": false,
+      "reward": 0.65,
+      "anti_slop_clean": true,
+      "wcag_clean": true,
+      "gen_tokens": 3132,
+      "error": ""
+    },
+    {
+      "task_id": "g3_react_ho_014",
+      "track": "react_tsx_interactive",
+      "passed": false,
+      "reward": 0.65,
+      "anti_slop_clean": true,
+      "wcag_clean": false,
+      "gen_tokens": 3128,
+      "error": ""
+    },
+    {
+      "task_id": "g3_react_ho_015",
+      "track": "react_tsx_interactive",
+      "passed": false,
+      "reward": 0.0,
+      "anti_slop_clean": false,
+      "wcag_clean": false,
+      "gen_tokens": 2151,
+      "error": ""
+    },
+    {
+      "task_id": "g3_react_ho_016",
+      "track": "react_tsx_interactive",
+      "passed": false,
+      "reward": 0.0,
+      "anti_slop_clean": false,
+      "wcag_clean": false,
+      "gen_tokens": 4096,
+      "error": "no_code_block_after_think"
+    },
+    {
+      "task_id": "g3_react_ho_017",
+      "track": "react_tsx_interactive",
+      "passed": false,
+      "reward": 0.65,
+      "anti_slop_clean": true,
+      "wcag_clean": false,
+      "gen_tokens": 3287,
+      "error": ""
+    },
+    {
+      "task_id": "g3_react_ho_018",
+      "track": "react_tsx_interactive",
+      "passed": false,
+      "reward": 0.41,
+      "anti_slop_clean": false,
+      "wcag_clean": false,
+      "gen_tokens": 3025,
+      "error": ""
+    },
+    {
+      "task_id": "g3_react_ho_019",
+      "track": "react_tsx_interactive",
+      "passed": false,
+      "reward": 0.0,
+      "anti_slop_clean": false,
+      "wcag_clean": false,
+      "gen_tokens": 2600,
+      "error": ""
+    },
+    {
+      "task_id": "g3_react_ho_020",
+      "track": "react_tsx_interactive",
+      "passed": false,
+      "reward": 0.05,
+      "anti_slop_clean": true,
+      "wcag_clean": true,
+      "gen_tokens": 3798,
+      "error": ""
+    },
+    {
+      "task_id": "g3_react_ho_021",
+      "track": "react_tsx_interactive",
+      "passed": false,
+      "reward": 0.65,
+      "anti_slop_clean": true,
+      "wcag_clean": false,
+      "gen_tokens": 3539,
+      "error": ""
+    },
+    {
+      "task_id": "g3_react_ho_022",
+      "track": "react_tsx_interactive",
+      "passed": false,
+      "reward": 0.0,
+      "anti_slop_clean": false,
+      "wcag_clean": false,
+      "gen_tokens": 3548,
+      "error": ""
+    },
+    {
+      "task_id": "g3_react_ho_023",
+      "track": "react_tsx_interactive",
+      "passed": false,
+      "reward": 0.0,
+      "anti_slop_clean": false,
+      "wcag_clean": false,
+      "gen_tokens": 2943,
+      "error": ""
+    },
+    {
+      "task_id": "g3_vdebug_ho_000",
+      "track": "visual_debug_fix",
+      "passed": true,
+      "reward": 1.0,
+      "anti_slop_clean": true,
+      "wcag_clean": true,
+      "gen_tokens": 1131,
+      "error": ""
+    },
+    {
+      "task_id": "g3_vdebug_ho_001",
+      "track": "visual_debug_fix",
+      "passed": true,
+      "reward": 1.0,
+      "anti_slop_clean": true,
+      "wcag_clean": true,
+      "gen_tokens": 1541,
+      "error": ""
+    },
+    {
+      "task_id": "g3_vdebug_ho_002",
+      "track": "visual_debug_fix",
+      "passed": true,
+      "reward": 1.0,
+      "anti_slop_clean": true,
+      "wcag_clean": true,
+      "gen_tokens": 909,
+      "error": ""
+    },
+    {
+      "task_id": "g3_vdebug_ho_003",
+      "track": "visual_debug_fix",
+      "passed": false,
+      "reward": 0.31,
+      "anti_slop_clean": false,
+      "wcag_clean": true,
+      "gen_tokens": 2004,
+      "error": ""
+    },
+    {
+      "task_id": "g3_vdebug_ho_004",
+      "track": "visual_debug_fix",
+      "passed": true,
+      "reward": 1.0,
+      "anti_slop_clean": true,
+      "wcag_clean": true,
+      "gen_tokens": 1237,
+      "error": ""
+    },
+    {
+      "task_id": "g3_vdebug_ho_005",
+      "track": "visual_debug_fix",
+      "passed": false,
+      "reward": 0.0,
+      "anti_slop_clean": false,
+      "wcag_clean": false,
+      "gen_tokens": 4096,
+      "error": "missing_think_close"
+    },
+    {
+      "task_id": "g3_vdebug_ho_006",
+      "track": "visual_debug_fix",
+      "passed": true,
+      "reward": 1.0,
+      "anti_slop_clean": true,
+      "wcag_clean": true,
+      "gen_tokens": 1088,
+      "error": ""
+    },
+    {
+      "task_id": "g3_vdebug_ho_007",
+      "track": "visual_debug_fix",
+      "passed": false,
+      "reward": 0.31,
+      "anti_slop_clean": false,
+      "wcag_clean": true,
+      "gen_tokens": 2004,
+      "error": ""
+    },
+    {
+      "task_id": "g3_vdebug_ho_008",
+      "track": "visual_debug_fix",
+      "passed": true,
+      "reward": 1.0,
+      "anti_slop_clean": true,
+      "wcag_clean": true,
+      "gen_tokens": 1432,
+      "error": ""
+    },
+    {
+      "task_id": "g3_vdebug_ho_009",
+      "track": "visual_debug_fix",
+      "passed": false,
+      "reward": 0.6,
+      "anti_slop_clean": true,
+      "wcag_clean": true,
+      "gen_tokens": 659,
+      "error": ""
+    },
+    {
+      "task_id": "g3_vdebug_ho_010",
+      "track": "visual_debug_fix",
+      "passed": true,
+      "reward": 1.0,
+      "anti_slop_clean": true,
+      "wcag_clean": true,
+      "gen_tokens": 835,
+      "error": ""
+    },
+    {
+      "task_id": "g3_vdebug_ho_011",
+      "track": "visual_debug_fix",
+      "passed": false,
+      "reward": 0.31,
+      "anti_slop_clean": false,
+      "wcag_clean": true,
+      "gen_tokens": 2004,
+      "error": ""
+    },
+    {
+      "task_id": "g3_vdebug_ho_012",
+      "track": "visual_debug_fix",
+      "passed": true,
+      "reward": 1.0,
+      "anti_slop_clean": true,
+      "wcag_clean": true,
+      "gen_tokens": 1280,
+      "error": ""
+    },
+    {
+      "task_id": "g3_vdebug_ho_013",
+      "track": "visual_debug_fix",
+      "passed": false,
+      "reward": 0.65,
+      "anti_slop_clean": true,
+      "wcag_clean": true,
+      "gen_tokens": 1571,
+      "error": ""
+    },
+    {
+      "task_id": "g3_vdebug_ho_014",
+      "track": "visual_debug_fix",
+      "passed": true,
+      "reward": 1.0,
+      "anti_slop_clean": true,
+      "wcag_clean": true,
+      "gen_tokens": 1124,
+      "error": ""
+    },
+    {
+      "task_id": "g3_vdebug_ho_015",
+      "track": "visual_debug_fix",
+      "passed": false,
+      "reward": 0.31,
+      "anti_slop_clean": false,
+      "wcag_clean": true,
+      "gen_tokens": 2004,
+      "error": ""
+    },
+    {
+      "task_id": "g3_vdebug_ho_016",
+      "track": "visual_debug_fix",
+      "passed": true,
+      "reward": 1.0,
+      "anti_slop_clean": true,
+      "wcag_clean": true,
+      "gen_tokens": 1432,
+      "error": ""
+    },
+    {
+      "task_id": "g3_vdebug_ho_017",
+      "track": "visual_debug_fix",
+      "passed": true,
+      "reward": 1.0,
+      "anti_slop_clean": true,
+      "wcag_clean": true,
+      "gen_tokens": 1681,
+      "error": ""
+    },
+    {
+      "task_id": "g3_vdebug_ho_018",
+      "track": "visual_debug_fix",
+      "passed": true,
+      "reward": 1.0,
+      "anti_slop_clean": true,
+      "wcag_clean": true,
+      "gen_tokens": 835,
+      "error": ""
+    },
+    {
+      "task_id": "g3_vdebug_ho_019",
+      "track": "visual_debug_fix",
+      "passed": false,
+      "reward": 0.31,
+      "anti_slop_clean": false,
+      "wcag_clean": true,
+      "gen_tokens": 2004,
+      "error": ""
+    },
+    {
+      "task_id": "g3_vdebug_ho_020",
+      "track": "visual_debug_fix",
+      "passed": true,
+      "reward": 1.0,
+      "anti_slop_clean": true,
+      "wcag_clean": true,
+      "gen_tokens": 1428,
+      "error": ""
+    },
+    {
+      "task_id": "g3_vdebug_ho_021",
+      "track": "visual_debug_fix",
+      "passed": true,
+      "reward": 1.0,
+      "anti_slop_clean": true,
+      "wcag_clean": true,
+      "gen_tokens": 3016,
+      "error": ""
+    },
+    {
+      "task_id": "g3_vdebug_ho_022",
+      "track": "visual_debug_fix",
+      "passed": true,
+      "reward": 1.0,
+      "anti_slop_clean": true,
+      "wcag_clean": true,
+      "gen_tokens": 914,
+      "error": ""
+    },
+    {
+      "task_id": "g3_vdebug_ho_023",
+      "track": "visual_debug_fix",
+      "passed": false,
+      "reward": 0.31,
+      "anti_slop_clean": false,
+      "wcag_clean": true,
+      "gen_tokens": 2004,
+      "error": ""
+    },
+    {
+      "task_id": "g3_s2ui_ho_000",
+      "track": "screenshot_to_ui",
+      "passed": true,
+      "reward": 0.8999,
+      "anti_slop_clean": true,
+      "wcag_clean": true,
+      "gen_tokens": 1799,
+      "error": ""
+    },
+    {
+      "task_id": "g3_s2ui_ho_001",
+      "track": "screenshot_to_ui",
+      "passed": true,
+      "reward": 0.9274,
+      "anti_slop_clean": true,
+      "wcag_clean": true,
+      "gen_tokens": 2570,
+      "error": ""
+    },
+    {
+      "task_id": "g3_s2ui_ho_002",
+      "track": "screenshot_to_ui",
+      "passed": true,
+      "reward": 0.9465,
+      "anti_slop_clean": true,
+      "wcag_clean": true,
+      "gen_tokens": 1919,
+      "error": ""
+    },
+    {
+      "task_id": "g3_s2ui_ho_003",
+      "track": "screenshot_to_ui",
+      "passed": true,
+      "reward": 0.8829,
+      "anti_slop_clean": true,
+      "wcag_clean": false,
+      "gen_tokens": 2337,
+      "error": ""
+    },
+    {
+      "task_id": "g3_s2ui_ho_004",
+      "track": "screenshot_to_ui",
+      "passed": true,
+      "reward": 0.8993,
+      "anti_slop_clean": true,
+      "wcag_clean": false,
+      "gen_tokens": 2096,
+      "error": ""
+    },
+    {
+      "task_id": "g3_s2ui_ho_005",
+      "track": "screenshot_to_ui",
+      "passed": true,
+      "reward": 0.9356,
+      "anti_slop_clean": true,
+      "wcag_clean": false,
+      "gen_tokens": 2454,
+      "error": ""
+    },
+    {
+      "task_id": "g3_s2ui_ho_006",
+      "track": "screenshot_to_ui",
+      "passed": true,
+      "reward": 0.9467,
+      "anti_slop_clean": true,
+      "wcag_clean": true,
+      "gen_tokens": 1916,
+      "error": ""
+    },
+    {
+      "task_id": "g3_s2ui_ho_007",
+      "track": "screenshot_to_ui",
+      "passed": true,
+      "reward": 0.8838,
+      "anti_slop_clean": true,
+      "wcag_clean": false,
+      "gen_tokens": 2918,
+      "error": ""
+    },
+    {
+      "task_id": "g3_s2ui_ho_008",
+      "track": "screenshot_to_ui",
+      "passed": true,
+      "reward": 0.9027,
+      "anti_slop_clean": true,
+      "wcag_clean": true,
+      "gen_tokens": 1952,
+      "error": ""
+    },
+    {
+      "task_id": "g3_s2ui_ho_009",
+      "track": "screenshot_to_ui",
+      "passed": true,
+      "reward": 0.9306,
+      "anti_slop_clean": true,
+      "wcag_clean": true,
+      "gen_tokens": 2174,
+      "error": ""
+    },
+    {
+      "task_id": "g3_s2ui_ho_010",
+      "track": "screenshot_to_ui",
+      "passed": true,
+      "reward": 0.9394,
+      "anti_slop_clean": true,
+      "wcag_clean": false,
+      "gen_tokens": 1783,
+      "error": ""
+    },
+    {
+      "task_id": "g3_s2ui_ho_011",
+      "track": "screenshot_to_ui",
+      "passed": true,
+      "reward": 0.8934,
+      "anti_slop_clean": true,
+      "wcag_clean": false,
+      "gen_tokens": 2312,
+      "error": ""
+    },
+    {
+      "task_id": "g3_s2ui_ho_012",
+      "track": "screenshot_to_ui",
+      "passed": true,
+      "reward": 0.9251,
+      "anti_slop_clean": true,
+      "wcag_clean": true,
+      "gen_tokens": 2251,
+      "error": ""
+    },
+    {
+      "task_id": "g3_s2ui_ho_013",
+      "track": "screenshot_to_ui",
+      "passed": true,
+      "reward": 0.9403,
+      "anti_slop_clean": true,
+      "wcag_clean": true,
+      "gen_tokens": 2116,
+      "error": ""
+    },
+    {
+      "task_id": "g3_s2ui_ho_014",
+      "track": "screenshot_to_ui",
+      "passed": true,
+      "reward": 0.9466,
+      "anti_slop_clean": true,
+      "wcag_clean": true,
+      "gen_tokens": 1699,
+      "error": ""
+    },
+    {
+      "task_id": "g3_s2ui_ho_015",
+      "track": "screenshot_to_ui",
+      "passed": false,
+      "reward": 0.64,
+      "anti_slop_clean": true,
+      "wcag_clean": true,
+      "gen_tokens": 2240,
+      "error": ""
+    },
+    {
+      "task_id": "g3_s2ui_ho_016",
+      "track": "screenshot_to_ui",
+      "passed": true,
+      "reward": 0.8558,
+      "anti_slop_clean": false,
+      "wcag_clean": false,
+      "gen_tokens": 2172,
+      "error": ""
+    },
+    {
+      "task_id": "g3_s2ui_ho_017",
+      "track": "screenshot_to_ui",
+      "passed": true,
+      "reward": 0.9381,
+      "anti_slop_clean": true,
+      "wcag_clean": true,
+      "gen_tokens": 2253,
+      "error": ""
+    },
+    {
+      "task_id": "g3_s2ui_ho_018",
+      "track": "screenshot_to_ui",
+      "passed": true,
+      "reward": 0.9462,
+      "anti_slop_clean": true,
+      "wcag_clean": true,
+      "gen_tokens": 2024,
+      "error": ""
+    },
+    {
+      "task_id": "g3_s2ui_ho_019",
+      "track": "screenshot_to_ui",
+      "passed": true,
+      "reward": 0.8932,
+      "anti_slop_clean": true,
+      "wcag_clean": true,
+      "gen_tokens": 2323,
+      "error": ""
+    },
+    {
+      "task_id": "g3_s2ui_ho_020",
+      "track": "screenshot_to_ui",
+      "passed": true,
+      "reward": 0.8771,
+      "anti_slop_clean": false,
+      "wcag_clean": true,
+      "gen_tokens": 2003,
+      "error": ""
+    },
+    {
+      "task_id": "g3_s2ui_ho_021",
+      "track": "screenshot_to_ui",
+      "passed": true,
+      "reward": 0.9387,
+      "anti_slop_clean": true,
+      "wcag_clean": false,
+      "gen_tokens": 2589,
+      "error": ""
+    },
+    {
+      "task_id": "g3_s2ui_ho_022",
+      "track": "screenshot_to_ui",
+      "passed": true,
+      "reward": 0.9361,
+      "anti_slop_clean": true,
+      "wcag_clean": true,
+      "gen_tokens": 1938,
+      "error": ""
+    },
+    {
+      "task_id": "g3_s2ui_ho_023",
+      "track": "screenshot_to_ui",
+      "passed": true,
+      "reward": 0.891,
+      "anti_slop_clean": true,
+      "wcag_clean": true,
+      "gen_tokens": 2190,
+      "error": ""
+    }
+  ]
+}

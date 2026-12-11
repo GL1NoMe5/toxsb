@@ -1,0 +1,948 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>ToxSB Gen 4 v1.0 — Local Studio</title>
+  <style>
+    :root {
+      --bg-light: #f6f6f3;
+      --bg-dark: #111315;
+      --surface-light: #ffffff;
+      --surface-dark: #181b1f;
+      --surface-2-light: #efefe9;
+      --surface-2-dark: #20242a;
+      --border-light: #dcdcd4;
+      --border-dark: #2c323b;
+      --text-light: #181a1b;
+      --text-dark: #ebeff3;
+      --muted-light: #5c636a;
+      --muted-dark: #8f9aa6;
+      --accent-light: #0f6b56;
+      --accent-dark: #38b89a;
+      --accent-text-light: #ffffff;
+      --accent-text-dark: #071d18;
+      --danger-light: #b92b27;
+      --danger-dark: #f06a65;
+      --code-bg-light: #171a1f;
+      --code-bg-dark: #0c0e11;
+      --scroll-track-light: #e9e9e2;
+      --scroll-track-dark: #181b1f;
+      --scroll-thumb-light: #9a9f9c;
+      --scroll-thumb-dark: #4b5460;
+
+      --bg: var(--bg-light);
+      --surface: var(--surface-light);
+      --surface-2: var(--surface-2-light);
+      --border: var(--border-light);
+      --text: var(--text-light);
+      --muted: var(--muted-light);
+      --accent: var(--accent-light);
+      --accent-text: var(--accent-text-light);
+      --danger: var(--danger-light);
+      --code-bg: var(--code-bg-light);
+      --scroll-track: var(--scroll-track-light);
+      --scroll-thumb: var(--scroll-thumb-light);
+
+      @media (prefers-color-scheme: dark) {
+        --bg: var(--bg-dark);
+        --surface: var(--surface-dark);
+        --surface-2: var(--surface-2-dark);
+        --border: var(--border-dark);
+        --text: var(--text-dark);
+        --muted: var(--muted-dark);
+        --accent: var(--accent-dark);
+        --accent-text: var(--accent-text-dark);
+        --danger: var(--danger-dark);
+        --code-bg: var(--code-bg-dark);
+        --scroll-track: var(--scroll-track-dark);
+        --scroll-thumb: var(--scroll-thumb-dark);
+      }
+
+      @supports (color: light-dark(white, black)) {
+        --bg: light-dark(var(--bg-light), var(--bg-dark));
+        --surface: light-dark(var(--surface-light), var(--surface-dark));
+        --surface-2: light-dark(var(--surface-2-light), var(--surface-2-dark));
+        --border: light-dark(var(--border-light), var(--border-dark));
+        --text: light-dark(var(--text-light), var(--text-dark));
+        --muted: light-dark(var(--muted-light), var(--muted-dark));
+        --accent: light-dark(var(--accent-light), var(--accent-dark));
+        --accent-text: light-dark(var(--accent-text-light), var(--accent-text-dark));
+        --danger: light-dark(var(--danger-light), var(--danger-dark));
+        --code-bg: light-dark(var(--code-bg-light), var(--code-bg-dark));
+        --scroll-track: light-dark(var(--scroll-track-light), var(--scroll-track-dark));
+        --scroll-thumb: light-dark(var(--scroll-thumb-light), var(--scroll-thumb-dark));
+      }
+
+      color-scheme: light dark;
+      accent-color: var(--accent);
+      scrollbar-color: var(--scroll-thumb) var(--scroll-track);
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+      font-size: 15px;
+      line-height: 1.55;
+    }
+
+    .app {
+      display: grid;
+      grid-template-rows: auto 1fr auto;
+      height: 100dvh;
+      max-width: 980px;
+      margin: 0 auto;
+    }
+
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 14px 20px;
+      border-bottom: 1px solid var(--border);
+      background: var(--bg);
+    }
+
+    .brand {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 17px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+    .brand-tag {
+      font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+      font-size: 12px;
+      padding: 2px 7px;
+      border-radius: 4px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+
+    .header-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+    .status-dot {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--accent);
+      margin-right: 5px;
+    }
+    .btn-ghost {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 5px 10px;
+      font-size: 12.5px;
+      cursor: pointer;
+    }
+    .btn-ghost:hover { background: var(--surface-2); }
+
+    .chat-scroll {
+      overflow-y: auto;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      scrollbar-width: thin;
+      scrollbar-color: var(--scroll-thumb) var(--scroll-track);
+    }
+    @supports not (scrollbar-color: auto) {
+      .chat-scroll { scrollbar-width: auto; }
+      .chat-scroll::-webkit-scrollbar { width: 8px; height: 8px; }
+      .chat-scroll::-webkit-scrollbar-thumb { background: var(--scroll-thumb); border-radius: 4px; }
+      .chat-scroll::-webkit-scrollbar-track { background: var(--scroll-track); }
+    }
+
+    .empty-state {
+      margin: auto 0;
+      padding: 28px 20px;
+      text-align: left;
+      max-width: 720px;
+      align-self: center;
+    }
+    .empty-state h2 {
+      margin: 0 0 8px 0;
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+    .empty-state p {
+      margin: 0 0 18px 0;
+      color: var(--muted);
+    }
+    .presets {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 10px;
+    }
+    .preset-btn {
+      text-align: left;
+      padding: 12px 14px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .preset-btn:hover { border-color: var(--accent); background: var(--surface-2); }
+    .preset-label {
+      font-family: ui-monospace, Consolas, monospace;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--accent);
+    }
+    .preset-desc { font-size: 13px; color: var(--text); }
+
+    .msg {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-width: 100%;
+    }
+    .msg.user {
+      align-self: flex-end;
+      max-width: 82%;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 14px;
+    }
+    .msg.assistant {
+      align-self: stretch;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+    }
+    .msg-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .msg-role { font-weight: 600; color: var(--text); }
+    .msg-img {
+      max-width: 340px;
+      max-height: 240px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      object-fit: contain;
+    }
+
+    details.think-box {
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      background: var(--surface-2);
+      padding: 6px 10px;
+      font-size: 13px;
+    }
+    details.think-box > summary {
+      list-style: none;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      font-weight: 600;
+      color: var(--muted);
+      user-select: none;
+    }
+    details.think-box > summary::-webkit-details-marker { display: none; }
+    details.think-box > summary::before {
+      content: "";
+      display: inline-block;
+      inline-size: 0.7em;
+      block-size: 0.7em;
+      flex-shrink: 0;
+      border-right: 2px solid currentColor;
+      border-bottom: 2px solid currentColor;
+      transform: rotate(-45deg);
+      margin-right: 2px;
+    }
+    details.think-box[open] > summary::before { transform: rotate(45deg); }
+    @media (prefers-reduced-motion: no-preference) {
+      details.think-box > summary::before { transition: transform 0.18s ease; }
+      details.think-box::details-content {
+        transition: block-size 0.22s ease, content-visibility 0.22s ease allow-discrete;
+      }
+    }
+    details.think-box::details-content {
+      interpolate-size: allow-keywords;
+      overflow: clip;
+      contain: layout;
+    }
+    details.think-box:not([open])::details-content { block-size: 0; }
+    .think-body {
+      margin-top: 8px;
+      white-space: pre-wrap;
+      font-family: ui-monospace, Consolas, monospace;
+      font-size: 12.5px;
+      color: var(--muted);
+      max-height: 260px;
+      overflow-y: auto;
+    }
+
+    .msg-body p { margin: 0 0 8px 0; }
+    .msg-body p:last-child { margin-bottom: 0; }
+    .msg-body ul { margin: 6px 0 8px 18px; padding: 0; }
+    .msg-body code.inline-code {
+      font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+      font-size: 0.9em;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      padding: 1px 5px;
+      border-radius: 4px;
+    }
+    .code-wrap {
+      margin: 8px 0;
+      border-radius: 8px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      background: var(--code-bg);
+      color: #e6edf3;
+      color-scheme: dark;
+    }
+    .code-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 5px 10px;
+      background: rgba(255, 255, 255, 0.05);
+      font-family: ui-monospace, Consolas, monospace;
+      font-size: 11.5px;
+      color: #9ba5b0;
+    }
+    .code-copy {
+      background: transparent;
+      color: #c9d1d9;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      border-radius: 4px;
+      padding: 2px 7px;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .code-copy:hover { background: rgba(255, 255, 255, 0.1); }
+    .code-wrap pre {
+      margin: 0;
+      padding: 10px 12px;
+      overflow-x: auto;
+      font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+      font-size: 13px;
+      line-height: 1.45;
+    }
+
+    .expert-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      padding-top: 8px;
+      border-top: 1px solid var(--border);
+      font-family: ui-monospace, Consolas, monospace;
+      font-size: 11.5px;
+    }
+    .exp-pill {
+      padding: 2px 7px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--muted);
+    }
+    .exp-pill.active {
+      border-color: var(--accent);
+      background: var(--accent);
+      color: var(--accent-text);
+      font-weight: 600;
+    }
+    .speed-tag {
+      margin-left: auto;
+      color: var(--muted);
+    }
+
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 12px 20px 16px;
+      background: var(--bg);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .attach-preview {
+      display: none;
+      align-items: center;
+      gap: 10px;
+      padding: 6px 10px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--surface);
+      font-size: 12.5px;
+    }
+    .attach-preview.visible { display: flex; }
+    .attach-preview img {
+      width: 44px;
+      height: 44px;
+      object-fit: cover;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+    }
+
+    .composer {
+      display: flex;
+      gap: 8px;
+      align-items: flex-end;
+    }
+    .composer textarea {
+      flex: 1;
+      resize: none;
+      min-height: 46px;
+      max-height: 180px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font: inherit;
+      line-height: 1.45;
+    }
+    .composer textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+
+    .btn-primary {
+      background: var(--accent);
+      color: var(--accent-text);
+      border: 1px solid var(--accent);
+      border-radius: 8px;
+      padding: 10px 16px;
+      font-weight: 600;
+      font-size: 14px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .btn-primary:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-stop {
+      background: var(--danger);
+      color: #ffffff;
+      border: 1px solid var(--danger);
+      border-radius: 8px;
+      padding: 10px 14px;
+      font-weight: 600;
+      font-size: 14px;
+      cursor: pointer;
+    }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 14px;
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+    .controls label {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      cursor: pointer;
+    }
+    .controls select {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      padding: 2px 6px;
+      font-size: 12px;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <div class="brand">
+        <h1>ToxSB Gen 4 v1.0</h1>
+        <span class="brand-tag">SnowBall MoE · 9.08B (~5.3B active)</span>
+      </div>
+      <div class="header-meta">
+        <span id="healthStatus"><span class="status-dot"></span>Подключение...</span>
+        <button type="button" class="btn-ghost" id="btnApiInfo">OpenAI API</button>
+        <button type="button" class="btn-ghost" id="btnClear">Новый чат</button>
+      </div>
+    </header>
+
+    <main class="chat-scroll" id="chatLog" aria-live="polite">
+      <div class="empty-state" id="emptyState">
+        <h2>Привет! Это ToxSB Gen 4 v1.0 локально на твоей RTX 3080</h2>
+        <p>
+          4 независимых эксперта поверх замороженной Qwen3.5-4B + Vision.
+          Нажми любой стартовый пример ниже, напиши свой вопрос или вставь скриншот (Ctrl+V) — и смотри в реальном времени, какой эксперт включится.
+        </p>
+        <div class="presets">
+          <button type="button" class="preset-btn" data-prompt="Напиши быстрый потокобезопасный кольцевой буфер (ring buffer) на строгом ISO C17 с минимальным примером main().">
+            <span class="preset-label">E0 · ISO C17</span>
+            <span class="preset-desc">Кольцевой буфер на строгом C17</span>
+          </button>
+          <button type="button" class="preset-btn" data-prompt="Напиши чистый Python 3.12 класс token-bucket rate limiter для asyncio с юнит-тестом и SQL-таблицей SQLite для логирования превышений.">
+            <span class="preset-label">E1 · Backend &amp; SQL</span>
+            <span class="preset-desc">Python asyncio + SQLite</span>
+          </button>
+          <button type="button" class="preset-btn" data-prompt="Сверстай чистую, доступную (WCAG AA) карточку тарифа SaaS на HTML5 + CSS без нейросетевых градиентов, с переключателем Месяц/Год.">
+            <span class="preset-label">E2 · Frontend &amp; Vision</span>
+            <span class="preset-desc">Чистый UI без AI-слопа (или прикрепи скрин!)</span>
+          </button>
+          <button type="button" class="preset-btn" data-prompt="В репозитории Django падает тест в django/db/models/query.py после bulk_update. Опиши пошаговый план локализации, минимального патча и проверки в терминале.">
+            <span class="preset-label">E3 · Repo &amp; SWE</span>
+            <span class="preset-desc">Диагностика бага в реальном репо</span>
+          </button>
+        </div>
+      </div>
+    </main>
+
+    <footer>
+      <div class="attach-preview" id="attachPreview">
+        <img id="attachThumb" alt="Прикреплённое изображение">
+        <span id="attachName">image.png</span>
+        <button type="button" class="btn-ghost" id="btnRemoveImg" style="margin-left:auto">Убрать</button>
+      </div>
+      <div class="composer">
+        <input type="file" id="imgInput" accept="image/*" hidden>
+        <button type="button" class="btn-ghost" id="btnAttach" title="Прикрепить скриншот / изображение (Vision)" style="padding:10px 11px;">+ Фото</button>
+        <textarea id="promptInput" rows="1" placeholder="Напиши сообщение или вставь скриншот через Ctrl+V... (Enter — отправить, Shift+Enter — новая строка)"></textarea>
+        <button type="button" class="btn-primary" id="btnSend">Отправить</button>
+        <button type="button" class="btn-stop" id="btnStop" hidden>Стоп</button>
+      </div>
+      <div class="controls">
+        <label>Effort:
+          <select id="selEffort" title="Бюджет рассуждений (&lt;think&gt;)">
+            <option value="none">Off (без &lt;think&gt;)</option>
+            <option value="low">Low (≤ 512 think)</option>
+            <option value="medium" selected>Medium (≤ 2048 think)</option>
+            <option value="high">High (≤ 6144 think)</option>
+            <option value="max">Max (без лимита)</option>
+          </select>
+        </label>
+        <label>Токены:
+          <select id="selMaxTok">
+            <option value="1024">1024</option>
+            <option value="2048">2048</option>
+            <option value="4096" selected>4096</option>
+            <option value="8192">8192</option>
+            <option value="16384">16384</option>
+            <option value="32768">32768</option>
+          </select>
+        </label>
+        <label>Temp:
+          <select id="selTemp">
+            <option value="0.0">0.0 (greedy)</option>
+            <option value="0.4">0.4</option>
+            <option value="0.6" selected>0.6</option>
+            <option value="0.8">0.8</option>
+          </select>
+        </label>
+      </div>
+    </footer>
+  </div>
+
+  <script>
+    const SYSTEM_PROMPT = "You are ToxSB Gen 4 v1.0, a local AI assistant. Always reply in the user's language.";
+    const chatLog = document.getElementById("chatLog");
+    const emptyState = document.getElementById("emptyState");
+    const promptInput = document.getElementById("promptInput");
+    const selEffort = document.getElementById("selEffort");
+    const selMaxTok = document.getElementById("selMaxTok");
+    const selTemp = document.getElementById("selTemp");
+    const btnSend = document.getElementById("btnSend");
+    const btnStop = document.getElementById("btnStop");
+    const btnClear = document.getElementById("btnClear");
+    const btnAttach = document.getElementById("btnAttach");
+    const btnRemoveImg = document.getElementById("btnRemoveImg");
+    const btnApiInfo = document.getElementById("btnApiInfo");
+    const imgInput = document.getElementById("imgInput");
+    const attachPreview = document.getElementById("attachPreview");
+    const attachThumb = document.getElementById("attachThumb");
+    const attachName = document.getElementById("attachName");
+    const healthStatus = document.getElementById("healthStatus");
+
+    let history = [];
+    let pendingImageDataUrl = null;
+    let activeAbort = null;
+
+    async function refreshHealth() {
+      try {
+        const res = await fetch("/health");
+        const h = await res.json();
+        healthStatus.textContent = "";
+        const dot = document.createElement("span");
+        dot.className = "status-dot";
+        const cgTag = h.cuda_graph ? " · CUDA Graph" : "";
+        healthStatus.append(dot, `${h.gpu} · ${String(h.quant_mode).toUpperCase()}${cgTag} · ${h.vram_allocated_gb}/${h.vram_total_gb} GB VRAM`);
+        if (h.has_vision === false && btnAttach) {
+          btnAttach.hidden = true;
+        }
+      } catch {
+        healthStatus.textContent = "Сервер недоступен";
+      }
+    }
+    refreshHealth();
+
+    // Safe DOM markdown renderer (zero untrusted innerHTML sinks!)
+    function renderSafeMarkdown(container, text) {
+      container.replaceChildren();
+      const normalized = String(text || "").replace(/\r\n/g, "\n");
+      const parts = normalized.split(/(```[\s\S]*?```)/g);
+      for (const part of parts) {
+        if (!part) continue;
+        if (part.startsWith("```") && part.endsWith("```")) {
+          const inner = part.slice(3, -3);
+          const nl = inner.indexOf("\n");
+          const lang = nl >= 0 ? inner.slice(0, nl).trim() : "";
+          const code = nl >= 0 ? inner.slice(nl + 1) : inner;
+
+          const wrap = document.createElement("div");
+          wrap.className = "code-wrap";
+          const bar = document.createElement("div");
+          bar.className = "code-bar";
+          const langSpan = document.createElement("span");
+          langSpan.textContent = lang || "code";
+          const copyBtn = document.createElement("button");
+          copyBtn.type = "button";
+          copyBtn.className = "code-copy";
+          copyBtn.textContent = "Копировать";
+          copyBtn.addEventListener("click", () => {
+            navigator.clipboard?.writeText(code);
+            copyBtn.textContent = "Скопировано";
+            setTimeout(() => { copyBtn.textContent = "Копировать"; }, 1200);
+          });
+          bar.append(langSpan, copyBtn);
+
+          const pre = document.createElement("pre");
+          const codeEl = document.createElement("code");
+          codeEl.textContent = code;
+          pre.append(codeEl);
+          wrap.append(bar, pre);
+          container.append(wrap);
+        } else {
+          const blocks = part.split(/\n{2,}/);
+          for (const blk of blocks) {
+            const trimmed = blk.trim();
+            if (!trimmed) continue;
+            const p = document.createElement("p");
+            const inlineParts = trimmed.split(/(`[^`]+`|\*\*[^*]+\*\*)/g);
+            for (const tok of inlineParts) {
+              if (!tok) continue;
+              if (tok.startsWith("`") && tok.endsWith("`") && tok.length > 2) {
+                const c = document.createElement("code");
+                c.className = "inline-code";
+                c.textContent = tok.slice(1, -1);
+                p.append(c);
+              } else if (tok.startsWith("**") && tok.endsWith("**") && tok.length > 4) {
+                const b = document.createElement("strong");
+                b.textContent = tok.slice(2, -2);
+                p.append(b);
+              } else {
+                const lines = tok.split("\n");
+                lines.forEach((ln, idx) => {
+                  if (idx > 0) p.append(document.createElement("br"));
+                  p.append(document.createTextNode(ln));
+                });
+              }
+            }
+            container.append(p);
+          }
+        }
+      }
+    }
+
+    function setAttachment(dataUrl, name) {
+      pendingImageDataUrl = dataUrl;
+      attachThumb.src = dataUrl;
+      attachName.textContent = name || "screenshot.png";
+      attachPreview.classList.add("visible");
+    }
+    function clearAttachment() {
+      pendingImageDataUrl = null;
+      imgInput.value = "";
+      attachPreview.classList.remove("visible");
+    }
+
+    btnAttach.addEventListener("click", () => imgInput.click());
+    btnRemoveImg.addEventListener("click", clearAttachment);
+    imgInput.addEventListener("change", () => {
+      const f = imgInput.files?.[0];
+      if (!f) return;
+      const reader = new FileReader();
+      reader.onload = () => setAttachment(String(reader.result), f.name);
+      reader.readAsDataURL(f);
+    });
+
+    promptInput.addEventListener("paste", (ev) => {
+      const items = ev.clipboardData?.items || [];
+      for (const item of items) {
+        if (item.type.startsWith("image/")) {
+          const f = item.getAsFile();
+          if (f) {
+            const reader = new FileReader();
+            reader.onload = () => setAttachment(String(reader.result), "pasted-image.png");
+            reader.readAsDataURL(f);
+          }
+        }
+      }
+    });
+
+    btnApiInfo.addEventListener("click", () => {
+      const origin = window.location.origin;
+      alert(
+        `Подключение IDE / OpenAI SDK к локальной ToxSB Gen 4 v1.0:\n\n` +
+        `Base URL:  ${origin}/v1\n` +
+        `Model:     toxsb-gen4\n` +
+        `API Key:   toxsb-local\n\n` +
+        `Поддерживает streaming, Vision, tools, max_tokens до 32768 и OpenAI reasoning_effort (none | low | medium | high | max).`
+      );
+    });
+
+    selEffort.addEventListener("change", () => {
+      const eff = selEffort.value;
+      const curTok = Number(selMaxTok.value);
+      if (eff === "high" && curTok < 8192) selMaxTok.value = "8192";
+      if (eff === "max" && curTok < 16384) selMaxTok.value = "16384";
+    });
+
+    btnClear.addEventListener("click", () => {
+      if (activeAbort) activeAbort.abort();
+      history = [];
+      clearAttachment();
+      chatLog.replaceChildren(emptyState);
+      emptyState.hidden = false;
+    });
+
+    document.querySelectorAll(".preset-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        promptInput.value = btn.dataset.prompt || "";
+        promptInput.focus();
+        sendMessage();
+      });
+    });
+
+    promptInput.addEventListener("input", () => {
+      promptInput.style.height = "auto";
+      promptInput.style.height = Math.min(180, promptInput.scrollHeight) + "px";
+    });
+    promptInput.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" && !ev.shiftKey) {
+        ev.preventDefault();
+        sendMessage();
+      }
+    });
+    btnSend.addEventListener("click", sendMessage);
+    btnStop.addEventListener("click", () => { if (activeAbort) activeAbort.abort(); });
+
+    function appendUserBubble(text, imgUrl) {
+      emptyState.hidden = true;
+      const div = document.createElement("article");
+      div.className = "msg user";
+      if (imgUrl) {
+        const img = document.createElement("img");
+        img.className = "msg-img";
+        img.src = imgUrl;
+        img.alt = "Прикреплённое изображение";
+        div.append(img);
+      }
+      if (text) {
+        const p = document.createElement("div");
+        p.style.whiteSpace = "pre-wrap";
+        p.textContent = text;
+        div.append(p);
+      }
+      chatLog.append(div);
+      chatLog.scrollTop = chatLog.scrollHeight;
+    }
+
+    function createAssistantBubble() {
+      const div = document.createElement("article");
+      div.className = "msg assistant";
+
+      const head = document.createElement("div");
+      head.className = "msg-head";
+      const role = document.createElement("span");
+      role.className = "msg-role";
+      role.textContent = "ToxSB Gen 4 v1.0";
+      const state = document.createElement("span");
+      state.textContent = "думает...";
+      head.append(role, state);
+
+      const thinkBox = document.createElement("details");
+      thinkBox.className = "think-box";
+      thinkBox.hidden = true;
+      const summary = document.createElement("summary");
+      summary.textContent = "Рассуждения (<think>)";
+      const thinkBody = document.createElement("div");
+      thinkBody.className = "think-body";
+      thinkBox.append(summary, thinkBody);
+
+      const body = document.createElement("div");
+      body.className = "msg-body";
+
+      const expRow = document.createElement("div");
+      expRow.className = "expert-row";
+      expRow.hidden = true;
+
+      div.append(head, thinkBox, body, expRow);
+      chatLog.append(div);
+      chatLog.scrollTop = chatLog.scrollHeight;
+      return { div, state, thinkBox, summary, thinkBody, body, expRow };
+    }
+
+    function renderExperts(expRow, experts, usage, finishReason) {
+      expRow.replaceChildren();
+      expRow.hidden = false;
+      for (const e of (experts || [])) {
+        const pill = document.createElement("span");
+        pill.className = "exp-pill" + (e.fired ? " active" : "");
+        const pct = Math.round((e.active_rate || 0) * 100);
+        pill.textContent = `${e.name}: ${pct}%`;
+        pill.title = `decision_gate=${e.decision_gate}, peak=${Math.round((e.peak_rate || 0) * 100)}%`;
+        expRow.append(pill);
+      }
+      if (usage && usage.tokens_per_second) {
+        const sp = document.createElement("span");
+        sp.className = "speed-tag";
+        const effTag = usage.reasoning_effort ? ` · ${usage.reasoning_effort}` : "";
+        const capTag = usage.thinking_forced_close ? " (think cap)" : "";
+        const lenTag = finishReason === "length" ? " · лимит токенов" : "";
+        sp.textContent = `${usage.completion_tokens} tok · ${usage.tokens_per_second} tok/s${effTag}${capTag}${lenTag}`;
+        expRow.append(sp);
+      }
+    }
+
+    async function sendMessage() {
+      const text = promptInput.value.trim();
+      const imgUrl = pendingImageDataUrl;
+      if ((!text && !imgUrl) || activeAbort) return;
+
+      promptInput.value = "";
+      promptInput.style.height = "auto";
+      clearAttachment();
+      appendUserBubble(text, imgUrl);
+
+      const userContent = imgUrl
+        ? [{ type: "image_url", image_url: { url: imgUrl } }, { type: "text", text: text || "Опиши это изображение." }]
+        : text;
+      history.push({ role: "user", content: userContent });
+
+      const ui = createAssistantBubble();
+      const effort = selEffort.value;
+      const maxTokens = Number(selMaxTok.value);
+      const temperature = Number(selTemp.value);
+
+      activeAbort = new AbortController();
+      btnSend.disabled = true;
+      btnStop.hidden = false;
+
+      let accThink = "";
+      let accContent = "";
+      let lastFinishReason = null;
+      try {
+        const res = await fetch("/v1/chat/completions", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: activeAbort.signal,
+          body: JSON.stringify({
+            model: "toxsb-gen4",
+            stream: true,
+            reasoning_effort: effort,
+            enable_thinking: effort !== "none",
+            max_tokens: maxTokens,
+            temperature,
+            messages: [{ role: "system", content: SYSTEM_PROMPT }, ...history],
+          }),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split("\n");
+          buffer = lines.pop() || "";
+
+          for (const line of lines) {
+            if (!line.startsWith("data: ")) continue;
+            const payload = line.slice(6).trim();
+            if (!payload || payload === "[DONE]") continue;
+            let obj;
+            try { obj = JSON.parse(payload); } catch { continue; }
+            if (obj.error) throw new Error(obj.error.message || "Server error");
+
+            const choice = obj.choices?.[0] || {};
+            if (choice.finish_reason) lastFinishReason = choice.finish_reason;
+            const delta = choice.delta || {};
+            if (delta.reasoning_content) {
+              accThink += delta.reasoning_content;
+              ui.thinkBox.hidden = false;
+              ui.thinkBody.textContent = accThink;
+              ui.state.textContent = "рассуждает...";
+            }
+            if (delta.content) {
+              accContent += delta.content;
+              renderSafeMarkdown(ui.body, accContent);
+              ui.state.textContent = "печатает...";
+            }
+            if (obj.toxsb_experts) {
+              if (obj.usage?.thinking_forced_close) {
+                ui.summary.textContent = `Рассуждения (<think>) · лимит ${obj.usage.reasoning_effort}`;
+              }
+              renderExperts(ui.expRow, obj.toxsb_experts, obj.usage, lastFinishReason);
+            }
+            chatLog.scrollTop = chatLog.scrollHeight;
+          }
+        }
+        ui.state.textContent = lastFinishReason === "length" ? "лимит токенов" : "готово";
+        history.push({ role: "assistant", content: accContent || accThink });
+      } catch (err) {
+        if (err.name === "AbortError") {
+          ui.state.textContent = "остановлено";
+          if (accContent) history.push({ role: "assistant", content: accContent });
+        } else {
+          ui.state.textContent = "ошибка";
+          const errP = document.createElement("p");
+          errP.style.color = "var(--danger)";
+          errP.textContent = `Ошибка: ${err.message}`;
+          ui.body.append(errP);
+        }
+      } finally {
+        activeAbort = null;
+        btnSend.disabled = false;
+        btnStop.hidden = true;
+        refreshHealth();
+      }
+    }
+  </script>
+</body>
+</html>

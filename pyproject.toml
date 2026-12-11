@@ -1,0 +1,62 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "toxsb"
+version = "1.0.0"
+description = "ToxSB (SnowBall MoE) — modular zero-forgetting multimodal coding models & fast local OpenAI server"
+readme = "README.md"
+license = { text = "Apache-2.0" }
+authors = [
+    { name = "GL1NoMe5 (ToxGl)" },
+]
+requires-python = ">=3.10,<3.14"
+keywords = ["toxsb", "snowball-moe", "moe", "qwen3_5", "coding-agent", "openai-server", "local-llm"]
+classifiers = [
+    "License :: OSI Approved :: Apache Software License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = [
+    "torch>=2.6.0",
+    "transformers>=5.2.0",
+    "accelerate>=1.0.0",
+    "safetensors>=0.4.5",
+    "huggingface-hub>=0.25.0",
+    "pillow>=10.0.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/GL1NoMe5/toxsb"
+Repository = "https://github.com/GL1NoMe5/toxsb"
+Models = "https://huggingface.co/ToxGl"
+
+[project.optional-dependencies]
+fast = [
+    "flash-linear-attention",
+]
+legacy-gpu = [
+    "bitsandbytes>=0.45.0",
+]
+dev = [
+    "pytest>=8.0",
+]
+
+[project.scripts]
+toxsb = "toxsb.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["toxsb*"]
+
+[tool.setuptools.package-data]
+toxsb = ["web/*.html"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

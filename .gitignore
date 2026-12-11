@@ -1,0 +1,15 @@
+.venv/
+.venv-win/
+dist/
+build/
+*.egg-info/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.safetensors
+*.bin
+*.pt
+*.gguf
+.env
+.env.*
+opencode.json
