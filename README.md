@@ -41,7 +41,7 @@ bash ./install.sh
 
 ```bash
 toxsb config opencode --write     # writes opencode.json in current directory
-toxsb config hermes               # Hermes Agent env config
+toxsb config hermes --write       # safely updates Hermes Agent config.yaml (model: block only)
 toxsb config cline                # Cline settings
 toxsb config roo                  # Roo Code settings
 toxsb config continue             # Continue.dev JSON config
@@ -75,7 +75,7 @@ No `causal_conv1d` compilation and no `bitsandbytes` build needed on NVIDIA `sm 
 * **Measured on RTX 3080 (`10 GB` VRAM, `ToxSB Gen 4 v1.0`, `TinyGEMM INT4 g64`, `6.6–7.0 GB` VRAM):**
   * **Linux CUDA (direct engine):** **`65.8–72.5 tok/s`** decode (`E0` active vs `0` experts), **`4.07s`** cold `5.4K` prefill, **`0.19–0.33s`** multi-turn cached TTFT (`4.5K` context).
   * **Native Windows (no WSL, live HTTP SSE):** **`54.3–57.4 tok/s`** decode, **`16.5s`** cold SSD startup + warmup, **`0.25s`** multi-turn cached TTFT.
-* **`Pure BF16` vs `INT4` precision:** All headline benchmark tables were measured in **`Pure BF16`**. On `< 22 GB` GPUs, `--quant auto` defaults to PyTorch's built-in `TinyGEMM INT4` (`group_size=64`); a 20-task `McEval-C` spot check measured `14/20` (`20/20` compiled) in `INT4 g64` vs `16/20` in `Pure BF16`. On `10–12+ GB` GPUs you can pass `--quant int4_g32` or `--quant int8` for higher precision, and `>= 22 GB` GPUs automatically run lossless **`Pure BF16`**.
+* **`Pure BF16` vs `INT4` precision:** Headline benchmark tables were measured in **`Pure BF16`**. On `< 22 GB` GPUs, `--quant auto` defaults to PyTorch's built-in `TinyGEMM INT4` (`group_size=64`), which runs `Gen 4 v1.0` + Vision in `~7.0–7.3 GB` VRAM (`cap=8192` default, auto-growing seamlessly to `16K / 24K / 32K` + dynamic overflow for long Hermes prompts). Full RTX 3080 4-bit verification (`enable_thinking=True`, greedy, `4096t`): **`INT4 g64` = `143/164` (`87.20%`) HumanEval+, `29/50` (`58.0%`) McEval-C**; **`INT4 g32` (`--quant int4_g32`) = `31/50` (`62.0%`) McEval-C, `138/164` (`84.15%`) HumanEval+**. On `>= 22 GB` GPUs, `--quant auto` automatically runs lossless **`Pure BF16`**.
 * **Platform support:** Physically verified on **NVIDIA CUDA** (Native Windows & Linux). **AMD ROCm** and **macOS Apple Silicon MPS** are supported as **experimental** (`--device auto`).
 * **Optional extras:** `pip install 'toxsb[fast]'` (Linux CUDA `flash-linear-attention` prefill acceleration) · `pip install 'toxsb[legacy-gpu]'` (`bitsandbytes` NF4/INT8 for RTX 20xx `sm < 8.0` or `--quant int8`).
 

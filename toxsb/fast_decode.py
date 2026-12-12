@@ -31,7 +31,32 @@ import torch.nn as nn
 from transformers.cache_utils import Cache, DynamicCache
 
 
-_CACHE_BUCKETS: tuple[int, ...] = (2048, 4096, 8192, 16384, 32768)
+_CACHE_BUCKETS: tuple[int, ...] = (2048, 4096, 8192, 16384, 24576, 32768, 49152, 65536)
+
+
+def choose_default_cache_limits(device: torch.device | str = "auto") -> tuple[int, int]:
+    """Select VRAM-aware `(default_cache_len, max_cache_cap)` for `StaticHybridCache` + CUDA Graphs.
+
+    Qwen3.5 / ToxSB uses linear `O(1)` GatedDeltaNet on 24/32 layers (~49.5 MB fixed) and full GQA KV
+    on only 8/32 layers (~32 KB/tok -> 256 MB @ 8K, 512 MB @ 16K, 768 MB @ 24K, 1.0 GB @ 32K).
+    """
+    dev_str = str(device or "auto").strip().lower()
+    if dev_str == "auto":
+        dev_str = "cuda" if torch.cuda.is_available() else "cpu"
+    if dev_str.startswith("cuda") and torch.cuda.is_available():
+        try:
+            dev_idx = torch.device(dev_str).index or 0
+            vram_gb = float(torch.cuda.get_device_properties(dev_idx).total_memory) / 1e9
+            if vram_gb >= 22.0:
+                return 16384, 65536
+            if vram_gb >= 10.0:
+                return 8192, 32768
+            if vram_gb >= 8.0:
+                return 8192, 24576
+            return 8192, 16384
+        except Exception:
+            return 8192, 16384
+    return 8192, 16384
 
 
 def _get_text_config(model: nn.Module) -> Any:
@@ -61,11 +86,15 @@ def _has_non_graph_modules(model: nn.Module) -> bool:
 
 
 def _select_cache_bucket(required_len: int, *, max_cap: int = 32768) -> int:
+    """Return the smallest cache bucket `>= required_len` (never clamping below `required_len`)."""
     req = max(256, int(required_len))
+    cap = max(256, int(max_cap))
+    if req > cap:
+        return req
     for b in _CACHE_BUCKETS:
         if b >= req:
-            return min(b, int(max_cap))
-    return max(req, int(max_cap))
+            return min(b, cap)
+    return cap
 
 
 class StaticHybridCache(Cache):
@@ -701,8 +730,9 @@ class ToxSBFastDecoder:
         tokenizer: Any,
         *,
         use_cuda_graph: bool = True,
-        default_cache_len: int = 8192,
-        max_cache_cap: int = 32768,
+        default_cache_len: int | str = "auto",
+        max_cache_cap: int | str = "auto",
+        prefill_chunk_size: int | str = "auto",
     ) -> None:
         self.model = model
         self.tokenizer = tokenizer
@@ -735,7 +765,32 @@ class ToxSBFastDecoder:
             and bool(self.moe_indices)
             and (not _has_non_graph_modules(model))
         )
-        self.max_cache_cap = int(max_cache_cap)
+        auto_default, auto_max = choose_default_cache_limits(self.device)
+        if isinstance(default_cache_len, str) and default_cache_len.strip().lower() == "auto":
+            eff_default = auto_default
+        else:
+            eff_default = max(512, int(default_cache_len))
+        if isinstance(max_cache_cap, str) and max_cache_cap.strip().lower() == "auto":
+            eff_max = max(auto_max, eff_default)
+        else:
+            eff_max = max(eff_default, int(max_cache_cap))
+
+        self.default_cache_len = int(eff_default)
+        self.max_cache_cap = int(eff_max)
+        if isinstance(prefill_chunk_size, str) and prefill_chunk_size.strip().lower() == "auto":
+            # Keep prefill activation peak low (~0.5 GB) on 8-16 GB consumer GPUs (prevents Windows WDDM spillover!)
+            # while still exceeding TinyGEMM's M>=768 cuBLAS Tensor Core unpack threshold.
+            eff_chunk = 1024
+            if self.device.type == "cuda" and torch.cuda.is_available():
+                try:
+                    vram_gb = float(torch.cuda.get_device_properties(self.device.index or 0).total_memory) / 1e9
+                    if vram_gb >= 20.0:
+                        eff_chunk = 2048
+                except Exception:
+                    pass
+            self.prefill_chunk_size = eff_chunk
+        else:
+            self.prefill_chunk_size = max(256, int(prefill_chunk_size))
         self._cache: StaticHybridCache | None = None
         self._graph_bundle: _PiecewiseGraphBundle | None = None
         self._graph_disabled_reason: str | None = None
@@ -750,7 +805,7 @@ class ToxSBFastDecoder:
                 self._graph_disabled_reason = "no_packed_moe_layers"
 
         # Pre-allocate default static cache bucket (lazy CUDA Graph capture on warmup/first decode)
-        self._ensure_cache(int(default_cache_len))
+        self._ensure_cache(self.default_cache_len)
         # 3-slot CPU-backed bit-exact prefix cache: `system`, `prompt`, `turn_end` (0 MB extra VRAM!)
         self._prefix_snapshots: dict[str, _PrefixSnapshot] = {}
 
@@ -933,29 +988,43 @@ class ToxSBFastDecoder:
     def backend_label(self) -> str:
         if self._graph_bundle is not None:
             cap = self._cache.max_cache_len if self._cache is not None else 0
-            return f"piecewise_cuda_graph(cap={cap})"
+            return f"piecewise_cuda_graph(cap={cap}, max={self.max_cache_cap})"
         reason = self._graph_disabled_reason or "eager_fast"
         return f"eager_fast_decode({reason})"
 
-    def _ensure_cache(self, required_len: int) -> StaticHybridCache:
-        bucket = _select_cache_bucket(required_len, max_cap=self.max_cache_cap)
-        if self._cache is not None and self._cache.max_cache_len >= bucket:
-            return self._cache
-        # Release prior graph bundle cleanly before reallocating larger bucket
+    @property
+    def active_cache_cap(self) -> int:
+        return int(self._cache.max_cache_len) if self._cache is not None else 0
+
+    def _release_static_cache(self) -> None:
         self._graph_bundle = None
         self._cache = None
         if self.device.type == "cuda":
             torch.cuda.empty_cache()
-        self._cache = StaticHybridCache(
-            self.text_config,
-            max_cache_len=bucket,
-            device=self.device,
-            dtype=self.dtype,
-        )
-        return self._cache
 
-    def _ensure_graph_bundle(self, cache: StaticHybridCache) -> _PiecewiseGraphBundle | None:
-        if not self._can_use_cuda_graph:
+    def _ensure_cache(self, required_len: int) -> StaticHybridCache | None:
+        if int(required_len) > self.max_cache_cap:
+            self._release_static_cache()
+            return None
+        bucket = _select_cache_bucket(required_len, max_cap=self.max_cache_cap)
+        if self._cache is not None and self._cache.max_cache_len >= bucket:
+            return self._cache
+        # Release prior graph bundle cleanly before reallocating larger bucket
+        self._release_static_cache()
+        try:
+            self._cache = StaticHybridCache(
+                self.text_config,
+                max_cache_len=bucket,
+                device=self.device,
+                dtype=self.dtype,
+            )
+            return self._cache
+        except torch.OutOfMemoryError:
+            self._release_static_cache()
+            return None
+
+    def _ensure_graph_bundle(self, cache: StaticHybridCache | None) -> _PiecewiseGraphBundle | None:
+        if cache is None or not self._can_use_cuda_graph:
             return None
         if self._graph_bundle is not None and self._graph_bundle.cache is cache:
             return self._graph_bundle
@@ -967,6 +1036,16 @@ class ToxSBFastDecoder:
                 moe_indices=self.moe_indices,
             )
             return self._graph_bundle
+        except torch.OutOfMemoryError as exc:
+            # Keep `_can_use_cuda_graph = True` so normal shorter requests recover CUDA Graphs cleanly!
+            self._graph_bundle = None
+            if self.device.type == "cuda":
+                torch.cuda.empty_cache()
+            print(
+                f"[ToxSB-FastDecode] CUDA Graph capture OOM at cap={cache.max_cache_len}; using eager decode for this turn: {exc}",
+                flush=True,
+            )
+            return None
         except Exception as exc:
             self._can_use_cuda_graph = False
             self._graph_bundle = None
@@ -1009,64 +1088,206 @@ class ToxSBFastDecoder:
                 if hasattr(self.model, "reset_toxsb_router_states"):
                     self.model.reset_toxsb_router_states(active=False)
 
-    def _grow_cache_mid_decode(self, old_cache: StaticHybridCache, valid_len: int, required_len: int) -> tuple[StaticHybridCache, _PiecewiseGraphBundle | None]:
-        """Seamlessly expand StaticHybridCache mid-generation if output actually crosses bucket boundary."""
-        bucket = _select_cache_bucket(required_len, max_cap=self.max_cache_cap)
-        new_cache = StaticHybridCache(
-            self.text_config,
-            max_cache_len=bucket,
-            device=self.device,
-            dtype=self.dtype,
-        )
-        new_cache.copy_live_state_from(old_cache, valid_len)
+    def _build_dynamic_cache_from_cpu_state(
+        self,
+        *,
+        backup_k: list[torch.Tensor | None],
+        backup_v: list[torch.Tensor | None],
+        backup_c: list[torch.Tensor | None],
+        backup_r: list[torch.Tensor | None],
+        layer_types: list[str],
+    ) -> DynamicCache:
+        """Rehydrate a GPU `DynamicCache` from CPU-staged live states for OOM/overflow-safe eager continuation."""
+        dyn = DynamicCache(config=self.text_config)
+        k_size = int(getattr(self.text_config, "linear_conv_kernel_dim", 4))
+        for idx, ltype in enumerate(layer_types):
+            layer_cache = dyn.layers[idx]
+            if ltype == "linear_attention":
+                if backup_c[idx] is not None:
+                    layer_cache.device = self.device
+                    layer_cache.dtype = self.dtype
+                    layer_cache.conv_kernel_size[0] = k_size
+                    layer_cache.conv_states[0] = backup_c[idx].to(device=self.device, dtype=self.dtype).contiguous()
+                    layer_cache.is_conv_states_initialized[0] = True
+                    layer_cache.has_previous_state[0] = True
+                if backup_r[idx] is not None:
+                    layer_cache.recurrent_states[0] = backup_r[idx].to(device=self.device, dtype=torch.float32).contiguous()
+                    layer_cache.is_recurrent_states_initialized[0] = True
+            else:
+                if backup_k[idx] is not None and backup_v[idx] is not None:
+                    layer_cache.device = self.device
+                    layer_cache.dtype = self.dtype
+                    layer_cache.keys = backup_k[idx].to(device=self.device, dtype=self.dtype).contiguous()
+                    layer_cache.values = backup_v[idx].to(device=self.device, dtype=self.dtype).contiguous()
+                    layer_cache.is_initialized = True
+        return dyn
+
+    def _grow_cache_mid_decode(
+        self,
+        old_cache: StaticHybridCache,
+        valid_len: int,
+        required_len: int,
+    ) -> tuple[StaticHybridCache | None, _PiecewiseGraphBundle | None, DynamicCache | None]:
+        """Seamlessly expand `StaticHybridCache` mid-decode via CPU staging (0 MB duplicate GPU spike!).
+
+        If `required_len` exceeds `max_cache_cap` or GPU allocation hits OOM, falls back cleanly to a
+        live `DynamicCache` without dropping the generation or resetting router states.
+        """
+        vlen = int(valid_len)
+        ltypes = list(old_cache.layer_types)
+
+        # Stage live KV + linear states on CPU first so we NEVER hold two static caches on GPU at once!
+        backup_k = [t[:, :, :vlen, :].detach().to(device="cpu", copy=True) if (t is not None and vlen > 0) else None for t in old_cache.key_cache]
+        backup_v = [t[:, :, :vlen, :].detach().to(device="cpu", copy=True) if (t is not None and vlen > 0) else None for t in old_cache.value_cache]
+        backup_c = [t.detach().to(device="cpu", copy=True) if t is not None else None for t in old_cache.conv_states]
+        backup_r = [t.detach().to(device="cpu", dtype=torch.float32, copy=True) if t is not None else None for t in old_cache.recurrent_states]
+
+        saved_fast_states: dict[int, torch.Tensor] = {}
+        saved_telemetry: dict[int, tuple[torch.Tensor, torch.Tensor, torch.Tensor]] = {}
+        for lid in self.moe_indices:
+            mlp = self.core.layers[lid].mlp
+            if hasattr(mlp, "_fast_state") and mlp._fast_state is not None:
+                saved_fast_states[lid] = mlp._fast_state.detach().to(device="cpu", copy=True)
+            if hasattr(mlp, "_gpu_active_sum") and mlp._gpu_active_sum is not None:
+                saved_telemetry[lid] = (
+                    mlp._gpu_active_sum.detach().to(device="cpu", copy=True),
+                    mlp._gpu_dec_sum.detach().to(device="cpu", copy=True),
+                    mlp._gpu_steps.detach().to(device="cpu", copy=True),
+                )
+
+        # Free old static cache + graph bundle BEFORE allocating larger bucket
         self._graph_bundle = None
-        self._cache = new_cache
+        self._cache = None
         del old_cache
         if self.device.type == "cuda":
             torch.cuda.empty_cache()
-        # Capture new graph bundle while preserving live router & cache states across warmup!
-        saved_fast_states: dict[int, torch.Tensor] = {}
-        saved_telemetry: dict[int, tuple[torch.Tensor, torch.Tensor, torch.Tensor]] = {}
-        if self._can_use_cuda_graph:
-            for lid in self.moe_indices:
-                mlp = self.core.layers[lid].mlp
-                if hasattr(mlp, "_fast_state") and mlp._fast_state is not None:
-                    saved_fast_states[lid] = mlp._fast_state.detach().clone()
-                if hasattr(mlp, "_gpu_active_sum") and mlp._gpu_active_sum is not None:
-                    saved_telemetry[lid] = (
-                        mlp._gpu_active_sum.detach().clone(),
-                        mlp._gpu_dec_sum.detach().clone(),
-                        mlp._gpu_steps.detach().clone(),
-                    )
-            # Backup live cache states before capture warmup mutates slot 0
-            backup_k = [t[:, :, :valid_len, :].clone() if t is not None else None for t in new_cache.key_cache]
-            backup_v = [t[:, :, :valid_len, :].clone() if t is not None else None for t in new_cache.value_cache]
-            backup_c = [t.clone() if t is not None else None for t in new_cache.conv_states]
-            backup_r = [t.clone() if t is not None else None for t in new_cache.recurrent_states]
-            gb = self._ensure_graph_bundle(new_cache)
-            # Restore live cache + router states after capture
-            new_cache.attn_mask_gpu.fill_(float("-inf"))
-            new_cache.attn_mask_gpu[:, :, :, :valid_len].zero_()
-            new_cache._cur_seq_len = valid_len
-            for idx, ltype in enumerate(new_cache.layer_types):
-                if ltype == "linear_attention":
-                    if backup_c[idx] is not None:
-                        new_cache.conv_states[idx].copy_(backup_c[idx])
-                    if backup_r[idx] is not None:
-                        new_cache.recurrent_states[idx].copy_(backup_r[idx])
-                else:
-                    if backup_k[idx] is not None:
-                        new_cache.key_cache[idx][:, :, :valid_len, :].copy_(backup_k[idx])
-                        new_cache.value_cache[idx][:, :, :valid_len, :].copy_(backup_v[idx])
+
+        def _restore_router_states() -> None:
             for lid, st in saved_fast_states.items():
-                self.core.layers[lid].mlp._fast_state.copy_(st)
+                mlp = self.core.layers[lid].mlp
+                if getattr(mlp, "_fast_state", None) is not None:
+                    mlp._fast_state.copy_(st.to(device=self.device, dtype=torch.float32))
+                for ei in range(len(mlp.routers)):
+                    mlp._ema_state[ei] = st[0, ei : ei + 1].to(device=self.device, dtype=torch.float32).clone()
             for lid, (a_s, d_s, steps_t) in saved_telemetry.items():
                 mlp = self.core.layers[lid].mlp
-                mlp._gpu_active_sum.copy_(a_s)
-                mlp._gpu_dec_sum.copy_(d_s)
-                mlp._gpu_steps.copy_(steps_t)
-            return new_cache, gb
-        return new_cache, None
+                mlp._gpu_active_sum.copy_(a_s.to(device=self.device))
+                mlp._gpu_dec_sum.copy_(d_s.to(device=self.device))
+                mlp._gpu_steps.copy_(steps_t.to(device=self.device))
+
+        if int(required_len) > self.max_cache_cap:
+            dyn = self._build_dynamic_cache_from_cpu_state(
+                backup_k=backup_k, backup_v=backup_v, backup_c=backup_c, backup_r=backup_r, layer_types=ltypes
+            )
+            _restore_router_states()
+            return None, None, dyn
+
+        bucket = _select_cache_bucket(required_len, max_cap=self.max_cache_cap)
+        try:
+            new_cache = StaticHybridCache(
+                self.text_config,
+                max_cache_len=bucket,
+                device=self.device,
+                dtype=self.dtype,
+            )
+        except torch.OutOfMemoryError:
+            if self.device.type == "cuda":
+                torch.cuda.empty_cache()
+            dyn = self._build_dynamic_cache_from_cpu_state(
+                backup_k=backup_k, backup_v=backup_v, backup_c=backup_c, backup_r=backup_r, layer_types=ltypes
+            )
+            _restore_router_states()
+            return None, None, dyn
+
+        self._cache = new_cache
+        gb = self._ensure_graph_bundle(new_cache) if self._can_use_cuda_graph else None
+
+        # Restore live KV + linear + router states cleanly after optional graph capture warmup
+        new_cache.attn_mask_gpu.fill_(float("-inf"))
+        if vlen > 0:
+            new_cache.attn_mask_gpu[:, :, :, :vlen].zero_()
+        new_cache._cur_seq_len = vlen
+        for idx, ltype in enumerate(new_cache.layer_types):
+            if ltype == "linear_attention":
+                if backup_c[idx] is not None and new_cache.conv_states[idx] is not None:
+                    new_cache.conv_states[idx].copy_(backup_c[idx].to(device=self.device, dtype=self.dtype))
+                if backup_r[idx] is not None and new_cache.recurrent_states[idx] is not None:
+                    new_cache.recurrent_states[idx].copy_(backup_r[idx].to(device=self.device, dtype=torch.float32))
+            else:
+                if vlen > 0 and backup_k[idx] is not None and new_cache.key_cache[idx] is not None:
+                    new_cache.key_cache[idx][:, :, :vlen, :].copy_(backup_k[idx].to(device=self.device, dtype=self.dtype))
+                    new_cache.value_cache[idx][:, :, :vlen, :].copy_(backup_v[idx].to(device=self.device, dtype=self.dtype))
+        _restore_router_states()
+        return new_cache, gb, None
+
+    def _eager_dynamic_decode_step(
+        self,
+        token_id: int,
+        cache_pos: int,
+        rope_pos: int,
+        dyn_cache: DynamicCache,
+    ) -> torch.Tensor:
+        """Exact single-token eager fast decode step on `DynamicCache` (overflow / >cap fallback, 0 crash!)."""
+        tok_t = torch.tensor([[int(token_id)]], device=self.device, dtype=torch.long)
+        pos_3d = torch.full((3, 1, 1), int(rope_pos), device=self.device, dtype=torch.long)
+        cache_pos_t = torch.tensor([int(cache_pos)], device=self.device, dtype=torch.long)
+
+        h = self.core.embed_tokens(tok_t)
+        pos_emb = self.core.rotary_emb(h, pos_3d)
+        for layer in self.core.layers:
+            h = layer(
+                h,
+                position_embeddings=pos_emb,
+                attention_mask=None,
+                cache=dyn_cache,
+                cache_position=cache_pos_t,
+                use_cache=True,
+            )
+        h = self.core.norm(h)
+        return self.model.lm_head(h)[:, 0, :]
+
+    def _run_prefill_span_chunked(
+        self,
+        input_ids: torch.Tensor,
+        full_attn_mask: torch.Tensor | None,
+        start_pos: int,
+        end_pos: int,
+        prefill_cache: DynamicCache,
+    ) -> tuple[torch.Tensor, int, bool]:
+        """Run text prefill over `[start_pos : end_pos)` in `self.prefill_chunk_size` chunks (caps peak activation VRAM!)."""
+        cur = int(start_pos)
+        stop = int(end_pos)
+        step = int(self.prefill_chunk_size)
+        last_logits: torch.Tensor | None = None
+        last_len = 0
+        used_fast_last = False
+
+        while cur < stop:
+            rem = stop - cur
+            # Avoid creating a degenerate 1-token trailing sub-chunk when splitting a large span
+            if rem > step and (rem - step) == 1 and step >= 4:
+                nxt = cur + step - 1
+            else:
+                nxt = min(stop, cur + step)
+            sub_len = nxt - cur
+            chunk_kw: dict[str, Any] = {"input_ids": input_ids[:, cur:nxt]}
+            if full_attn_mask is not None:
+                chunk_kw["attention_mask"] = full_attn_mask[:, :nxt]
+            if cur > 0:
+                chunk_kw["cache_position"] = torch.arange(cur, nxt, device=self.device, dtype=torch.long)
+            last_logits = self._run_model_prefill_chunk(chunk_kw, prefill_cache)
+            used_fast_last = (cur > 0) and (sub_len == 1)
+            if used_fast_last:
+                for lid in self.moe_indices:
+                    mlp = self.core.layers[lid].mlp
+                    if getattr(mlp, "_fast_packed_ready", False) and mlp._fast_state is not None:
+                        for ei in range(len(mlp.routers)):
+                            mlp._ema_state[ei] = mlp._fast_state[0, ei : ei + 1].detach().clone()
+            last_len = sub_len
+            cur = nxt
+
+        assert last_logits is not None
+        return last_logits, last_len, used_fast_last
 
     def _eager_decode_step(
         self,
@@ -1123,11 +1344,20 @@ class ToxSBFastDecoder:
 
         prompt_len = int(input_ids.shape[1])
         max_new = max(1, int(max_new_tokens))
-        # Use existing bucket (e.g. 8192) unless prompt + small headroom already exceeds it;
-        # lazily grow mid-decode only if generation genuinely crosses the bucket boundary!
-        initial_needed = max(prompt_len + min(max_new, 512) + 2, self._cache.max_cache_len if self._cache is not None else 0)
-        cache = self._ensure_cache(initial_needed)
-        graph_bundle = self._ensure_graph_bundle(cache)
+        # Use existing static bucket unless prompt + headroom exceeds it; if prompt exceeds `max_cache_cap`
+        # (or static allocation OOMs), gracefully serve via chunked DynamicCache eager decode (ZERO crash!).
+        if prompt_len > self.max_cache_cap:
+            self._release_static_cache()
+            cache: StaticHybridCache | None = None
+            graph_bundle: _PiecewiseGraphBundle | None = None
+        else:
+            headroom = min(max_new, 512) + 2
+            cur_cap = self._cache.max_cache_len if self._cache is not None else self.default_cache_len
+            initial_needed = min(self.max_cache_cap, max(prompt_len + headroom, cur_cap))
+            if prompt_len > initial_needed:
+                initial_needed = prompt_len
+            cache = self._ensure_cache(initial_needed)
+            graph_bundle = self._ensure_graph_bundle(cache)
 
         eos_set = {int(x) for x in eos_token_ids}
         if not eos_set and getattr(self.tokenizer, "eos_token_id", None) is not None:
@@ -1162,6 +1392,7 @@ class ToxSBFastDecoder:
                 prefill_cache = DynamicCache(config=self.text_config)
                 cur_pos = 0
 
+            used_fast_tail = False
             if has_vision_input:
                 # Multimodal prefill runs as one pass so M-RoPE `rope_deltas` are exact
                 first_logits = self._run_model_prefill_chunk(model_inputs, prefill_cache)
@@ -1186,25 +1417,16 @@ class ToxSBFastDecoder:
 
                 first_logits = None
                 last_chunk_len = 0
+                used_fast_tail = False
                 full_attn_mask = model_inputs.get("attention_mask")
                 for end_pos, snap_name in split_points:
-                    chunk_ids = input_ids[:, cur_pos:end_pos]
-                    chunk_len = end_pos - cur_pos
-                    chunk_kw: dict[str, Any] = {"input_ids": chunk_ids}
-                    if full_attn_mask is not None:
-                        chunk_kw["attention_mask"] = full_attn_mask[:, :end_pos]
-                    if cur_pos > 0:
-                        chunk_kw["cache_position"] = torch.arange(cur_pos, end_pos, device=self.device, dtype=torch.long)
-                    first_logits = self._run_model_prefill_chunk(chunk_kw, prefill_cache)
-                    last_chunk_len = chunk_len
-                    # If chunk_len == 1 and cur_pos > 0, L1 fast path updated `_fast_state` directly
-                    used_fast = (cur_pos > 0) and (chunk_len == 1)
-                    if used_fast:
-                        for lid in self.moe_indices:
-                            mlp = self.core.layers[lid].mlp
-                            if getattr(mlp, "_fast_packed_ready", False) and mlp._fast_state is not None:
-                                for ei in range(len(mlp.routers)):
-                                    mlp._ema_state[ei] = mlp._fast_state[0, ei : ei + 1].detach().clone()
+                    first_logits, last_chunk_len, used_fast = self._run_prefill_span_chunked(
+                        input_ids,
+                        full_attn_mask,
+                        cur_pos,
+                        end_pos,
+                        prefill_cache,
+                    )
                     self._prefix_snapshots[snap_name] = self._snapshot_from_dynamic_cache(
                         prefill_cache,
                         prompt_ids_list[:end_pos],
@@ -1213,17 +1435,14 @@ class ToxSBFastDecoder:
                     )
                     cur_pos = end_pos
 
-                # Final tail chunk `[cur_pos : prompt_len]`
-                tail_ids = input_ids[:, cur_pos:prompt_len]
-                tail_len = prompt_len - cur_pos
-                tail_kw: dict[str, Any] = {"input_ids": tail_ids}
-                if full_attn_mask is not None:
-                    tail_kw["attention_mask"] = full_attn_mask[:, :prompt_len]
-                if cur_pos > 0:
-                    tail_kw["cache_position"] = torch.arange(cur_pos, prompt_len, device=self.device, dtype=torch.long)
-                first_logits = self._run_model_prefill_chunk(tail_kw, prefill_cache)
-                last_chunk_len = tail_len
-                used_fast_tail = (cur_pos > 0) and (tail_len == 1)
+                # Final tail chunk `[cur_pos : prompt_len]` (chunked cleanly for 10K-32K+ prompts!)
+                first_logits, last_chunk_len, used_fast_tail = self._run_prefill_span_chunked(
+                    input_ids,
+                    full_attn_mask,
+                    cur_pos,
+                    prompt_len,
+                    prefill_cache,
+                )
                 if use_prefix_cache and prompt_prefix_len is None and prompt_len >= 4:
                     self._prefix_snapshots["prompt"] = self._snapshot_from_dynamic_cache(
                         prefill_cache,
@@ -1232,12 +1451,8 @@ class ToxSBFastDecoder:
                         has_vision=False,
                     )
                 if used_fast_tail:
-                    # Tail ran via L1 `_fast_state` -> sync `_ema_state` from `_fast_state` and only zero telemetry!
                     for lid in self.moe_indices:
                         mlp = self.core.layers[lid].mlp
-                        if getattr(mlp, "_fast_packed_ready", False) and mlp._fast_state is not None:
-                            for ei in range(len(mlp.routers)):
-                                mlp._ema_state[ei] = mlp._fast_state[0, ei : ei + 1].detach().clone()
                         if hasattr(mlp, "_reset_gpu_telemetry"):
                             mlp._reset_gpu_telemetry()
 
@@ -1250,12 +1465,18 @@ class ToxSBFastDecoder:
                 if isinstance(rd, torch.Tensor) and rd.numel() > 0:
                     rope_delta_val = int(rd.reshape(-1)[0].item())
 
-            # Copy prefill KV + conv_state + recurrent_state into fixed-address StaticHybridCache
-            cache.load_from_prefill_cache(prefill_cache, prompt_len)
-            del prefill_cache
+            # Copy prefill state into fixed-address StaticHybridCache when within cap, else keep DynamicCache live!
+            dyn_decode_cache: DynamicCache | None = None
+            if cache is not None and prompt_len <= cache.max_cache_len:
+                cache.load_from_prefill_cache(prefill_cache, prompt_len)
+                del prefill_cache
+            else:
+                dyn_decode_cache = prefill_cache
+                cache = None
+                graph_bundle = None
 
             # Copy prefill FP32 router states into `_fast_state [1, N]` and initialize GPU telemetry
-            if hasattr(self.model, "sync_toxsb_fast_states") and not (not has_vision_input and cur_pos > 0 and last_chunk_len == 1):
+            if hasattr(self.model, "sync_toxsb_fast_states") and not (not has_vision_input and used_fast_tail):
                 self.model.sync_toxsb_fast_states()
 
             # Enable stateful mode on all SnowballMoELayers for eager fallback parity
@@ -1360,13 +1581,22 @@ class ToxSBFastDecoder:
                     break
 
                 cur_cache_pos = prompt_len + step_idx
-                if cur_cache_pos >= cache.max_cache_len:
-                    cache, graph_bundle = self._grow_cache_mid_decode(cache, cur_cache_pos, cur_cache_pos + 1024)
                 cur_rope_pos = cur_cache_pos + rope_delta_val
-                if graph_bundle is not None:
-                    logits_cur = graph_bundle.step(next_tid, cur_cache_pos, cur_rope_pos)
+                if dyn_decode_cache is not None:
+                    logits_cur = self._eager_dynamic_decode_step(next_tid, cur_cache_pos, cur_rope_pos, dyn_decode_cache)
                 else:
-                    logits_cur = self._eager_decode_step(next_tid, cur_cache_pos, cur_rope_pos, cache)
+                    assert cache is not None
+                    if cur_cache_pos >= cache.max_cache_len:
+                        cache, graph_bundle, dyn_decode_cache = self._grow_cache_mid_decode(
+                            cache, cur_cache_pos, cur_cache_pos + 1024
+                        )
+                    if dyn_decode_cache is not None:
+                        logits_cur = self._eager_dynamic_decode_step(next_tid, cur_cache_pos, cur_rope_pos, dyn_decode_cache)
+                    elif graph_bundle is not None:
+                        logits_cur = graph_bundle.step(next_tid, cur_cache_pos, cur_rope_pos)
+                    else:
+                        assert cache is not None
+                        logits_cur = self._eager_decode_step(next_tid, cur_cache_pos, cur_rope_pos, cache)
 
             # Flush any trailing multi-byte UTF-8 or stop-sequence holdback buffer
             if stopped_seq is None:
@@ -1388,13 +1618,20 @@ class ToxSBFastDecoder:
                 full_text = self.tokenizer.decode(generated_ids, skip_special_tokens=False)
 
             # Save exact `turn_end` snapshot for multi-turn agent loops (`prompt_ids + generated_ids[:-1]`,
-            # matching the EXACT tokens fed into `StaticHybridCache` + FP32 router `_fast_state`!)
+            # matching the EXACT tokens fed into cache + FP32 router `_fast_state`!)
             if use_prefix_cache and (not has_vision_input) and len(generated_ids) >= 2:
                 fed_ids = prompt_ids_list + [int(x) for x in generated_ids[:-1]]
-                if len(fed_ids) == cache.get_seq_length():
+                if cache is not None and len(fed_ids) == cache.get_seq_length():
                     self._prefix_snapshots["turn_end"] = self._snapshot_from_static_cache(
                         cache,
                         fed_ids,
+                        has_vision=False,
+                    )
+                elif dyn_decode_cache is not None:
+                    self._prefix_snapshots["turn_end"] = self._snapshot_from_dynamic_cache(
+                        dyn_decode_cache,
+                        fed_ids,
+                        prefer_fast_router=True,
                         has_vision=False,
                     )
 

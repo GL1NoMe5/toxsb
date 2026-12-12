@@ -470,7 +470,8 @@ class ToxSBEngine:
         device: str = "auto",
         quant_vision: bool = False,
         use_cuda_graph: bool = True,
-        default_cache_len: int = 8192,
+        default_cache_len: int | str = "auto",
+        max_cache_cap: int | str = "auto",
     ) -> None:
         self.model_dir = str(model_dir)
         self.model_id = str(model_id)
@@ -509,7 +510,8 @@ class ToxSBEngine:
             self.model,
             self.tokenizer,
             use_cuda_graph=bool(use_cuda_graph),
-            default_cache_len=int(default_cache_len),
+            default_cache_len=default_cache_len,
+            max_cache_cap=max_cache_cap,
         )
         self._warmup()
 
@@ -601,6 +603,8 @@ class ToxSBEngine:
             "quant_mode": self.load_info.get("mode", "unknown"),
             "decode_backend": self.fast_decoder.backend_label,
             "cuda_graph": self.fast_decoder.cuda_graph_active,
+            "active_cache_cap": self.fast_decoder.active_cache_cap,
+            "max_cache_cap": self.fast_decoder.max_cache_cap,
             "vram_allocated_gb": vram_alloc,
             "vram_reserved_gb": vram_res,
             "vram_total_gb": self.vram_total_gb,
@@ -1005,11 +1009,14 @@ def make_handler(
             self.wfile.write(body)
 
         def _model_object(self) -> dict[str, Any]:
+            ctx_len = int(getattr(engine.fast_decoder, "max_cache_cap", 32768))
             return {
                 "id": engine.model_id,
                 "object": "model",
                 "created": int(getattr(engine, "created_at", int(time.time()))),
                 "owned_by": "toxsb-local",
+                "max_model_len": ctx_len,
+                "context_length": ctx_len,
             }
 
         def _check_auth(self) -> bool:
@@ -1406,7 +1413,18 @@ def main() -> None:
     p.add_argument("--quant-vision", action="store_true", help="Also quantize Vision tower (for 8 GB GPUs).")
     p.add_argument("--no-cuda-graph", action="store_true", help="Disable Piecewise CUDA Graphs (use eager fast decode).")
     p.add_argument("--no-ui", action="store_true", help="Run headless OpenAI API only (disable Web Chat UI on /).")
-    p.add_argument("--default-cache-len", type=int, default=8192, help="Initial StaticHybridCache capacity (tokens).")
+    p.add_argument(
+        "--default-cache-len",
+        type=str,
+        default="auto",
+        help="Initial StaticHybridCache capacity in tokens, or 'auto' (8192 on 8-16GB VRAM with automatic lazy growth to 16K/24K/32K; 16384 on >=22GB).",
+    )
+    p.add_argument(
+        "--max-cache-len",
+        type=str,
+        default="auto",
+        help="Maximum CUDA-Graph StaticHybridCache cap in tokens, or 'auto' (32768 on >=10GB, 24576 on 8GB, 65536 on >=22GB; longer prompts overflow cleanly to DynamicCache).",
+    )
     p.add_argument("--device", type=str, default="auto", help="Target device: auto | cuda | mps | cpu (default: auto).")
     p.add_argument("--api-key", type=str, default=None, help="Optional Bearer API key for /v1/* endpoints (off by default).")
     p.add_argument("--host", type=str, default="0.0.0.0")
@@ -1425,6 +1443,12 @@ def main() -> None:
         f"[ToxSB] Loading {model_path} (quant={args.quant}, device={resolved_dev}, cuda_graph={not args.no_cuda_graph})...",
         flush=True,
     )
+    def _parse_cache_arg(raw_val: str) -> int | str:
+        s = str(raw_val or "auto").strip().lower()
+        if s == "auto":
+            return "auto"
+        return max(512, int(s))
+
     engine = ToxSBEngine(
         str(model_path),
         model_id=args.model_id,
@@ -1432,7 +1456,8 @@ def main() -> None:
         device=resolved_dev,
         quant_vision=bool(args.quant_vision),
         use_cuda_graph=not bool(args.no_cuda_graph),
-        default_cache_len=int(args.default_cache_len),
+        default_cache_len=_parse_cache_arg(args.default_cache_len),
+        max_cache_cap=_parse_cache_arg(args.max_cache_len),
     )
     h = engine.health()
     ui_line = (

@@ -233,6 +233,7 @@ def _cmd_models() -> int:
     print("\nQuick launch:")
     print("  toxsb serve gen4                 # auto device + auto quant + Web UI + OpenAI API")
     print("  toxsb config opencode --write    # generate opencode.json in current directory")
+    print("  toxsb config hermes --write      # safely update Hermes Agent config.yaml `model:` block")
     return 0
 
 
@@ -360,12 +361,143 @@ def _cmd_check() -> int:
     return 0
 
 
+def default_hermes_config_path() -> Path:
+    """Return the active NousResearch Hermes Agent `config.yaml` path across Windows, Linux, and macOS."""
+    hermes_home = os.environ.get("HERMES_HOME", "").strip()
+    if hermes_home:
+        return Path(os.path.expanduser(os.path.expandvars(hermes_home))) / "config.yaml"
+    suffix = os.environ.get("HERMES_DATA_DIR_SUFFIX", "")
+    if sys.platform == "win32" or platform.system() == "Windows":
+        local_appdata = os.environ.get("LOCALAPPDATA", "").strip()
+        base = Path(local_appdata) if local_appdata else (Path.home() / "AppData" / "Local")
+        return base / ("hermes" + suffix) / "config.yaml"
+    return Path.home() / (".hermes" + suffix) / "config.yaml"
+
+
+def _build_hermes_model_block(
+    *,
+    base_url: str,
+    model_id: str,
+    api_key: str,
+    include_api_key: bool,
+    context_length: int = 32768,
+) -> dict[str, Any]:
+    block: dict[str, Any] = {
+        "provider": "custom",
+        "default": model_id,
+        "base_url": base_url,
+        "api_mode": "chat_completions",
+        "context_length": int(context_length),
+    }
+    if include_api_key and api_key:
+        block["api_key"] = api_key
+    return block
+
+
+def _format_hermes_yaml_snippet(
+    *,
+    base_url: str,
+    model_id: str,
+    api_key: str,
+    include_api_key: bool,
+    context_length: int = 32768,
+) -> str:
+    lines = [
+        "# Hermes Agent (NousResearch/hermes-agent) config",
+        "# Default path:",
+        "#   Windows:     %LOCALAPPDATA%\\hermes\\config.yaml",
+        "#   Linux/macOS: ~/.hermes/config.yaml",
+        "#",
+        "# Auto-configure (safely creates or updates ONLY the `model:` block, preserving all other settings):",
+        f"#   toxsb config hermes --write",
+        "#",
+        "# Or configure interactively via Hermes CLI:",
+        f"#   hermes model   # -> Custom endpoint -> Base URL: {base_url} -> Model: {model_id}",
+        "model:",
+        "  provider: custom",
+        f"  default: {model_id}",
+        f"  base_url: {base_url}",
+        "  api_mode: chat_completions",
+        f"  context_length: {int(context_length)}",
+    ]
+    if include_api_key and api_key:
+        lines.append(f"  api_key: {api_key}")
+    return "\n".join(lines) + "\n"
+
+
+def _write_hermes_config(
+    target: Path,
+    *,
+    base_url: str,
+    model_id: str,
+    api_key: str,
+    include_api_key: bool,
+    context_length: int = 32768,
+) -> tuple[bool, str]:
+    """Create or safely update ONLY the `model:` section in Hermes `config.yaml`, preserving all other settings."""
+    try:
+        import yaml
+    except ImportError as exc:
+        raise RuntimeError("Writing Hermes YAML config requires `pyyaml` (`pip install pyyaml`).") from exc
+
+    model_block = _build_hermes_model_block(
+        base_url=base_url,
+        model_id=model_id,
+        api_key=api_key,
+        include_api_key=include_api_key,
+        context_length=context_length,
+    )
+
+    existed = target.is_file()
+    if existed:
+        raw_text = target.read_text(encoding="utf-8")
+        loaded = yaml.safe_load(raw_text)
+        if loaded is None:
+            data: dict[str, Any] = {}
+        elif isinstance(loaded, dict):
+            data = dict(loaded)
+        else:
+            raise ValueError(
+                f"Existing Hermes config at {target} is not a YAML mapping (got {type(loaded).__name__}); refusing to overwrite."
+            )
+        prev_model = data.get("model")
+        merged_model = dict(prev_model) if isinstance(prev_model, dict) else {}
+        prev_url = str(merged_model.get("base_url") or "").strip().rstrip("/")
+        # Drop legacy conflicting aliases normalized by Hermes (`config_model_section.py`)
+        for stale_alias in ("model", "name", "api_base"):
+            merged_model.pop(stale_alias, None)
+        merged_model.update(model_block)
+        # Avoid leaking an old cloud provider's inline api_key when switching to a keyless local URL
+        if (not include_api_key) and prev_url and prev_url != base_url.strip().rstrip("/"):
+            merged_model.pop("api_key", None)
+        data["model"] = merged_model
+        rendered = yaml.safe_dump(data, sort_keys=False, allow_unicode=True, default_flow_style=False)
+        if not rendered.endswith("\n"):
+            rendered += "\n"
+    else:
+        rendered = _format_hermes_yaml_snippet(
+            base_url=base_url,
+            model_id=model_id,
+            api_key=api_key,
+            include_api_key=include_api_key,
+            context_length=context_length,
+        )
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = target.with_name(target.name + ".toxsb.tmp")
+    tmp_path.write_text(rendered, encoding="utf-8", newline="\n")
+    os.replace(tmp_path, target)
+    action = "Updated Hermes config (preserved existing settings)" if existed else "Wrote Hermes config"
+    return existed, action
+
+
 def _build_harness_snippets(
     *,
     base_url: str,
     model_id: str,
     display_name: str,
     api_key: str,
+    hermes_include_api_key: bool = False,
 ) -> dict[str, str]:
     opencode_obj = {
         "$schema": "https://opencode.ai/config.json",
@@ -397,11 +529,12 @@ def _build_harness_snippets(
     }
     return {
         "opencode": json.dumps(opencode_obj, indent=2),
-        "hermes": (
-            f"# Hermes Agent / OpenAI-compatible provider config\n"
-            f"OPENAI_BASE_URL={base_url}\n"
-            f"OPENAI_API_KEY={api_key}\n"
-            f"MODEL={model_id}\n"
+        "hermes": _format_hermes_yaml_snippet(
+            base_url=base_url,
+            model_id=model_id,
+            api_key=api_key,
+            include_api_key=hermes_include_api_key,
+            context_length=32768,
         ),
         "cline": (
             f"# Cline -> Settings -> API Provider: OpenAI Compatible\n"
@@ -458,31 +591,50 @@ def _cmd_config(
     spec = _SPEC_BY_ALIAS.get(model_alias.strip().lower(), _SPEC_BY_ALIAS["gen4"])
     eff_model_id = model_id or spec.model_id
     display_name = f"ToxSB {spec.gen_label} (Local)"
+    hermes_include_key = bool(api_key and api_key != "toxsb-local")
     snippets = _build_harness_snippets(
         base_url=base_url,
         model_id=eff_model_id,
         display_name=display_name,
         api_key=api_key,
+        hermes_include_api_key=hermes_include_key,
     )
 
     if write:
-        if h != "opencode":
-            print(
-                f"--write is currently supported for `opencode` (writes opencode.json); got {harness!r}.",
-                file=sys.stderr,
-            )
-            return 2
-        target = Path(out_path) if out_path else (Path.cwd() / "opencode.json")
-        if target.exists() and not force:
-            print(
-                f"Refusing to overwrite existing {target}. Re-run with `--force` to overwrite.",
-                file=sys.stderr,
-            )
-            return 1
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(snippets["opencode"] + "\n", encoding="utf-8", newline="\n")
-        print(f"[ToxSB] Wrote OpenCode config -> {target}")
-        return 0
+        if h == "opencode":
+            target = Path(out_path) if out_path else (Path.cwd() / "opencode.json")
+            if target.exists() and not force:
+                print(
+                    f"Refusing to overwrite existing {target}. Re-run with `--force` to overwrite.",
+                    file=sys.stderr,
+                )
+                return 1
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(snippets["opencode"] + "\n", encoding="utf-8", newline="\n")
+            print(f"[ToxSB] Wrote OpenCode config -> {target}")
+            return 0
+        if h == "hermes":
+            target = Path(out_path).expanduser() if out_path else default_hermes_config_path()
+            try:
+                _existed, action = _write_hermes_config(
+                    target,
+                    base_url=base_url,
+                    model_id=eff_model_id,
+                    api_key=api_key,
+                    include_api_key=hermes_include_key,
+                    context_length=32768,
+                )
+            except Exception as exc:
+                print(f"[ToxSB] Failed to update Hermes config at {target}: {exc}", file=sys.stderr)
+                return 1
+            print(f"[ToxSB] {action} -> {target}")
+            print("[ToxSB] Verify connection with `hermes doctor` or start with `hermes`.")
+            return 0
+        print(
+            f"--write is supported for `opencode` (opencode.json) and `hermes` (config.yaml); got {harness!r}.",
+            file=sys.stderr,
+        )
+        return 2
 
     if h == "all":
         for name, body in snippets.items():
@@ -514,7 +666,18 @@ def main(argv: list[str] | None = None) -> int:
     p_serve.add_argument("--quant-vision", action="store_true", help="Quantize Vision tower too (saves ~0.6 GB on 8 GB GPUs).")
     p_serve.add_argument("--no-cuda-graph", action="store_true", help="Disable Piecewise CUDA Graphs.")
     p_serve.add_argument("--no-ui", action="store_true", help="Headless API mode (disables built-in Web Chat UI).")
-    p_serve.add_argument("--default-cache-len", type=int, default=8192, help="Initial StaticHybridCache length.")
+    p_serve.add_argument(
+        "--default-cache-len",
+        type=str,
+        default="auto",
+        help="Initial StaticHybridCache length, or 'auto' (8192 on 8-16GB VRAM with lazy auto-growth to 16K/24K/32K; 16384 on >=22GB).",
+    )
+    p_serve.add_argument(
+        "--max-cache-len",
+        type=str,
+        default="auto",
+        help="Max CUDA-Graph StaticHybridCache cap, or 'auto' (32768 on >=10GB, 24576 on 8GB, 65536 on >=22GB).",
+    )
     p_serve.add_argument("--device", type=str, default="auto", help="Device: auto | cuda | mps | cpu (default: auto).")
     p_serve.add_argument("--api-key", type=str, default=None, help="Optional Bearer API key for /v1/* endpoints.")
     p_serve.add_argument("--host", type=str, default="0.0.0.0")
@@ -537,7 +700,11 @@ def main(argv: list[str] | None = None) -> int:
     p_cfg.add_argument("--base-url", type=str, default="http://127.0.0.1:8000/v1")
     p_cfg.add_argument("--model-id", type=str, default=None, help="Override OpenAI model ID (defaults to chosen --model).")
     p_cfg.add_argument("--api-key", type=str, default="toxsb-local")
-    p_cfg.add_argument("--write", action="store_true", help="Write `opencode.json` into current directory (opencode only).")
+    p_cfg.add_argument(
+        "--write",
+        action="store_true",
+        help="Write/merge config directly (`opencode` -> ./opencode.json; `hermes` -> safe `model:` merge in Hermes config.yaml).",
+    )
     p_cfg.add_argument("--force", action="store_true", help="Allow `--write` to overwrite an existing config file.")
     p_cfg.add_argument("--out", type=str, default=None, help="Optional custom output file path for `--write`.")
 
@@ -569,6 +736,8 @@ def main(argv: list[str] | None = None) -> int:
             args.quant,
             "--default-cache-len",
             str(args.default_cache_len),
+            "--max-cache-len",
+            str(args.max_cache_len),
             "--device",
             args.device,
             "--host",

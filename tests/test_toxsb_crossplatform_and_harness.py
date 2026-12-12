@@ -14,9 +14,9 @@ from typing import Any
 
 import pytest
 
-_REPO_ROOT = Path(__file__).resolve().parent.parent
-if str(_REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(_REPO_ROOT))
+_LAB_ROOT = Path(__file__).resolve().parent.parent
+if str(_LAB_ROOT) not in sys.path:
+    sys.path.insert(0, str(_LAB_ROOT))
 
 from toxsb import cli as toxsb_cli
 from toxsb.fast_decode import FastDecodeResult
@@ -252,6 +252,8 @@ def test_http_models_by_id_streaming_tool_calls_tool_choice_none_and_api_key() -
         mobj = json.loads(body)
         assert mobj["id"] == "toxsb-gen4"
         assert mobj["object"] == "model"
+        assert int(mobj["max_model_len"]) >= 16384
+        assert int(mobj["context_length"]) == int(mobj["max_model_len"])
 
         code, _ = _http_req(f"{base}/v1/models/nonexistent-model", headers=auth_hdr)
         assert code == 404
@@ -379,6 +381,133 @@ def test_cli_models_check_and_config_write(tmp_path: Path, monkeypatch: pytest.M
     assert json.loads(cfg_path.read_text(encoding="utf-8"))["model"] == "toxsb/toxsb-gen4"
 
 
+def test_cli_hermes_config_print_and_safe_merge(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    import yaml
+
+    # 1. Print snippet (`toxsb config hermes`)
+    rc = toxsb_cli.main(["config", "hermes", "--model", "gen4"])
+    assert rc == 0
+    out_h = capsys.readouterr().out
+    assert "provider: custom" in out_h
+    assert "default: toxsb-gen4" in out_h
+    assert "base_url: http://127.0.0.1:8000/v1" in out_h
+    assert "api_mode: chat_completions" in out_h
+    assert "hermes model" in out_h
+    parsed_snippet = yaml.safe_load(out_h)
+    assert parsed_snippet["model"]["provider"] == "custom"
+    assert parsed_snippet["model"]["default"] == "toxsb-gen4"
+    assert "api_key" not in parsed_snippet["model"]
+
+    # 2. Fresh write respecting HERMES_HOME
+    hermes_home = tmp_path / "hermes_home"
+    monkeypatch.setenv("HERMES_HOME", str(hermes_home))
+    assert toxsb_cli.default_hermes_config_path() == hermes_home / "config.yaml"
+
+    rc = toxsb_cli.main(["config", "hermes", "--model", "gen3", "--write"])
+    assert rc == 0
+    cfg_file = hermes_home / "config.yaml"
+    assert cfg_file.is_file()
+    raw = cfg_file.read_bytes()
+    assert b"\r" not in raw
+    fresh = yaml.safe_load(raw.decode("utf-8"))
+    assert fresh["model"]["provider"] == "custom"
+    assert fresh["model"]["default"] == "toxsb-gen3"
+    assert fresh["model"]["api_mode"] == "chat_completions"
+
+    # 3. Safe merge on pre-existing Hermes config with unrelated settings + legacy aliases + old cloud key
+    existing_cfg = {
+        "_config_version": 58,
+        "database": {"journal_mode": "wal"},
+        "toolsets": ["hermes-cli", "mcp-custom"],
+        "agent": {"max_turns": 40},
+        "model": {
+            "provider": "openrouter",
+            "model": "anthropic/claude-opus-4.6",
+            "api_base": "https://openrouter.ai/api/v1",
+            "base_url": "https://openrouter.ai/api/v1",
+            "api_key": "sk-or-v1-old-cloud-secret",
+            "streaming": True,
+        },
+        "providers": {"other_gw": {"base_url": "https://gw.example.com/v1"}},
+    }
+    cfg_file.write_text(yaml.safe_dump(existing_cfg, sort_keys=False), encoding="utf-8", newline="\n")
+
+    rc = toxsb_cli.main(["config", "hermes", "--model", "gen4", "--write"])
+    assert rc == 0
+    merged_bytes = cfg_file.read_bytes()
+    assert b"\r" not in merged_bytes
+    merged = yaml.safe_load(merged_bytes.decode("utf-8"))
+    # Preserved unrelated top-level and model keys!
+    assert merged["_config_version"] == 58
+    assert merged["database"] == {"journal_mode": "wal"}
+    assert merged["toolsets"] == ["hermes-cli", "mcp-custom"]
+    assert merged["agent"] == {"max_turns": 40}
+    assert merged["providers"]["other_gw"]["base_url"] == "https://gw.example.com/v1"
+    assert merged["model"]["streaming"] is True
+    # Updated canonical model fields & dropped stale aliases/old cloud api_key!
+    assert merged["model"]["provider"] == "custom"
+    assert merged["model"]["default"] == "toxsb-gen4"
+    assert merged["model"]["base_url"] == "http://127.0.0.1:8000/v1"
+    assert merged["model"]["api_mode"] == "chat_completions"
+    assert merged["model"]["context_length"] == 32768
+    assert "model" not in merged["model"]
+    assert "api_base" not in merged["model"]
+    assert "api_key" not in merged["model"]
+
+    # 4. Explicit custom --api-key is written into model.api_key
+    rc = toxsb_cli.main(["config", "hermes", "--model", "gen4", "--api-key", "my-local-secret", "--write"])
+    assert rc == 0
+    with_key = yaml.safe_load(cfg_file.read_text(encoding="utf-8"))
+    assert with_key["model"]["api_key"] == "my-local-secret"
+    assert with_key["toolsets"] == ["hermes-cli", "mcp-custom"]
+
+    # 5. Non-mapping YAML file is refused cleanly without overwriting
+    bad_file = tmp_path / "bad_hermes.yaml"
+    bad_file.write_text("- not\n- a\n- mapping\n", encoding="utf-8")
+    rc = toxsb_cli.main(["config", "hermes", "--write", "--out", str(bad_file)])
+    assert rc == 1
+    assert bad_file.read_text(encoding="utf-8").startswith("- not")
+
+
+def test_cache_bucket_selection_never_clamps_below_required() -> None:
+    from toxsb.fast_decode import _select_cache_bucket, choose_default_cache_limits
+
+    assert _select_cache_bucket(1500, max_cap=32768) == 2048
+    assert _select_cache_bucket(8192, max_cap=32768) == 8192
+    assert _select_cache_bucket(10500, max_cap=32768) == 16384
+    assert _select_cache_bucket(18000, max_cap=32768) == 24576
+    assert _select_cache_bucket(25000, max_cap=32768) == 32768
+    # Crucial regression check: if required_len > max_cap, NEVER clamp below required_len!
+    assert _select_cache_bucket(20000, max_cap=16384) == 20000
+    assert _select_cache_bucket(40000, max_cap=32768) == 40000
+
+    dlen, mcap = choose_default_cache_limits("cpu")
+    assert dlen == 8192 and mcap == 16384
+
+
+def test_splitk_gqa_decode_attention_matches_sdpa_with_empty_splits() -> None:
+    import torch
+    import torch.nn.functional as F
+
+    from toxsb.fast_kernels import torch_splitk_gqa_decode_attention
+
+    torch.manual_seed(42)
+    n_kv, g, D, L = 4, 4, 64, 4096
+    scale = D ** -0.5
+    q = torch.randn(1, n_kv * g, 1, D, dtype=torch.float32)
+    k = torch.randn(1, n_kv, L, D, dtype=torch.float32)
+    v = torch.randn(1, n_kv, L, D, dtype=torch.float32)
+    mask = torch.full((1, 1, 1, L), float("-inf"), dtype=torch.float32)
+    mask[:, :, :, :317] = 0.0  # Leaves >90% of splits completely masked (-inf)
+
+    got = torch_splitk_gqa_decode_attention(q, k, v, mask, num_key_value_groups=g, scaling=scale)
+    q_pk = q.view(1, n_kv, g, D)
+    m_pk = mask.expand(1, 1, g, L)
+    ref = F.scaled_dot_product_attention(q_pk, k, v, attn_mask=m_pk, scale=scale).reshape(1, n_kv * g, 1, D).transpose(1, 2)
+    assert torch.isfinite(got).all()
+    assert (got - ref).abs().max().item() < 1e-5
+
+
 def test_resolve_model_target_local_hf_namespace_and_missing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     # 1. Local directory resolves directly
     local_dir = tmp_path / "My_Local_Model"
@@ -425,23 +554,23 @@ def test_resolve_model_target_local_hf_namespace_and_missing(tmp_path: Path, mon
 
 def test_packaging_metadata_license_and_installers_lf_clean() -> None:
     expected_files = (
-        _REPO_ROOT / "pyproject.toml",
-        _REPO_ROOT / "LICENSE",
-        _REPO_ROOT / "NOTICE",
-        _REPO_ROOT / "install.ps1",
-        _REPO_ROOT / "run_toxsb.ps1",
-        _REPO_ROOT / "install.sh",
+        _LAB_ROOT / "pyproject.toml",
+        _LAB_ROOT / "LICENSE",
+        _LAB_ROOT / "NOTICE",
+        _LAB_ROOT / "install.ps1",
+        _LAB_ROOT / "run_toxsb.ps1",
+        _LAB_ROOT / "install.sh",
     )
     for fpath in expected_files:
         assert fpath.is_file(), f"Missing release file: {fpath}"
         raw = fpath.read_bytes()
         assert b"\r" not in raw, f"CR byte found in {fpath.name}; expected pure LF (CR=0)"
 
-    proj = tomllib.loads((_REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    proj = tomllib.loads((_LAB_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     assert proj["project"]["name"] == "toxsb"
     assert proj["project"]["version"] == "1.0.0"
     assert proj["project"]["scripts"]["toxsb"] == "toxsb.cli:main"
     assert proj["tool"]["setuptools"]["packages"]["find"]["include"] == ["toxsb*"]
     assert proj["tool"]["setuptools"]["package-data"]["toxsb"] == ["web/*.html"]
-    assert "Qwen/Qwen3.5-4B" in (_REPO_ROOT / "NOTICE").read_text(encoding="utf-8")
-    assert "Apache License" in (_REPO_ROOT / "LICENSE").read_text(encoding="utf-8")
+    assert "Qwen/Qwen3.5-4B" in (_LAB_ROOT / "NOTICE").read_text(encoding="utf-8")
+    assert "Apache License" in (_LAB_ROOT / "LICENSE").read_text(encoding="utf-8")
