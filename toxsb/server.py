@@ -469,7 +469,7 @@ class ToxSBEngine:
         quant: QuantMode = "auto",
         device: str = "auto",
         quant_vision: bool = False,
-        quant_lm_head: bool = True,
+        quant_lm_head: bool | None = None,
         use_cuda_graph: bool = True,
         default_cache_len: int | str = "auto",
         max_cache_cap: int | str = "auto",
@@ -1439,12 +1439,17 @@ def main() -> None:
     p = argparse.ArgumentParser(description="ToxSB (`Gen 1..Gen 4`) Local OpenAI-Compatible Server & Web Chat UI.")
     p.add_argument("--model-dir", type=str, default=str(Path.cwd() / "checkpoints" / "release" / "ToxSB-Gen4-v1.0"))
     p.add_argument("--model-id", type=str, default="toxsb-gen4")
-    p.add_argument("--quant", type=str, default="auto", choices=("auto", "int4", "int4_g32", "nf4", "int8", "bf16"))
+    p.add_argument(
+        "--quant",
+        type=str,
+        default="auto",
+        choices=("auto", "int4_mixed", "int4_g32", "int4", "int8", "nf4", "bf16"),
+    )
     p.add_argument("--quant-vision", action="store_true", help="Also quantize Vision tower (for 8 GB GPUs).")
     p.add_argument(
         "--keep-bf16-lm-head",
         action="store_true",
-        help="Keep lm_head + embed_tokens in BF16 (+0.87 GB VRAM; default uses high-precision INT4 g32 tied weights).",
+        help="Force lm_head + embed_tokens in BF16 (+0.62 GB VRAM on int4*; int8 and bf16 already keep BF16 by default).",
     )
     p.add_argument("--no-cuda-graph", action="store_true", help="Disable Piecewise CUDA Graphs (use eager fast decode).")
     p.add_argument("--no-ui", action="store_true", help="Run headless OpenAI API only (disable Web Chat UI on /).")
@@ -1490,7 +1495,7 @@ def main() -> None:
         quant=args.quant,  # type: ignore[arg-type]
         device=resolved_dev,
         quant_vision=bool(args.quant_vision),
-        quant_lm_head=not bool(args.keep_bf16_lm_head),
+        quant_lm_head=False if bool(args.keep_bf16_lm_head) else None,
         use_cuda_graph=not bool(args.no_cuda_graph),
         default_cache_len=_parse_cache_arg(args.default_cache_len),
         max_cache_cap=_parse_cache_arg(args.max_cache_len),

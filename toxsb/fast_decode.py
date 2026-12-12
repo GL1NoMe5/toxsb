@@ -1506,6 +1506,13 @@ class ToxSBFastDecoder:
             if cache is not None and prompt_len <= cache.max_cache_len:
                 cache.load_from_prefill_cache(prefill_cache, prompt_len)
                 del prefill_cache
+                # Reclaim large-prefill allocator fragmentation before decode to prevent Windows WDDM spillover on 8-10 GB GPUs
+                if (
+                    self.device.type == "cuda"
+                    and prompt_len >= 2048
+                    and (torch.cuda.memory_reserved(self.device) - torch.cuda.memory_allocated(self.device)) > 400_000_000
+                ):
+                    torch.cuda.empty_cache()
             else:
                 dyn_decode_cache = prefill_cache
                 cache = None

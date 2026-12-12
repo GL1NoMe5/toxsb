@@ -487,3 +487,200 @@ def test_verify_integrity_catches_single_bit_tamper_and_fake_lora(tmp_path: Path
         assert s["delta_vs_shared"]["is_full_rank"] is False
         assert s["delta_vs_shared"]["rank_99"] <= 6
         assert s["delta_vs_shared"]["effective_rank"] <= 10.0
+
+
+def test_group_int8_linear_and_tied_embedding() -> None:
+    """Verify GroupInt8Linear + TiedGroupInt8Embedding parity, edge shapes, zero-row safety & no state_dict dup."""
+    import torch.nn as nn
+    import torch.nn.functional as F
+
+    from toxsb.fast_kernels import GroupInt8Linear, TiedGroupInt8Embedding
+
+    torch.manual_seed(7)
+    vocab, hidden = 137, 256  # non-multiple-of-32 vocab tests mask boundaries cleanly
+    lin = nn.Linear(hidden, vocab, bias=False)
+    with torch.no_grad():
+        lin.weight.mul_(0.05)
+        lin.weight[0].zero_()  # all-zero row must never produce NaN!
+        lin.weight[-1].fill_(1e-7)  # tiny row must never underflow!
+
+    devices = ["cpu"] + (["cuda"] if torch.cuda.is_available() else [])
+    for dev in devices:
+        q_lm = GroupInt8Linear.from_linear(lin, group_size=128, device=dev)
+        emb = TiedGroupInt8Embedding(q_lm, dtype=torch.bfloat16)
+
+        # No circular nn.Module ref & zero duplicate state_dict tensors
+        holder = nn.Module()
+        holder.lm_head = q_lm
+        holder.embed_tokens = emb
+        sd_keys = set(holder.state_dict().keys())
+        assert "lm_head.w_int8" in sd_keys and "lm_head.scales" in sd_keys
+        assert not any(k.startswith("embed_tokens.") for k in sd_keys)
+
+        # M=0, M=1, M=8 linear parity (cos > 0.9999 vs BF16, zero NaN)
+        w_ref = lin.weight.detach().to(device=dev, dtype=torch.bfloat16)
+        x0 = torch.empty((0, hidden), device=dev, dtype=torch.bfloat16)
+        assert q_lm(x0).shape == (0, vocab)
+
+        for m in (1, 3, 8):
+            x = torch.randn((m, hidden), device=dev, dtype=torch.bfloat16)
+            y_q = q_lm(x)
+            y_ref = F.linear(x, w_ref)
+            assert y_q.shape == (m, vocab) and y_q.dtype == torch.bfloat16
+            assert torch.isfinite(y_q).all()
+            assert torch.allclose(y_q[:, 0], torch.zeros_like(y_q[:, 0]), atol=1e-6)
+            cos = F.cosine_similarity(y_q.float(), y_ref.float(), dim=-1).min().item()
+            assert cos > 0.9998, f"dev={dev} m={m} cos={cos}"
+
+        # 0-D scalar (Vision placeholder), M=0, and 2-D embedding lookup
+        s0 = emb(torch.tensor(5, device=dev, dtype=torch.long))
+        assert s0.shape == (hidden,) and s0.dtype == torch.bfloat16
+        assert torch.allclose(s0.float(), w_ref[5].float(), atol=2e-3)
+
+        e_empty = emb(torch.empty((1, 0), device=dev, dtype=torch.long))
+        assert e_empty.shape == (1, 0, hidden)
+
+        ids = torch.tensor([[0, 5, vocab - 1, vocab + 10]], device=dev, dtype=torch.long)
+        e_out = emb(ids)
+        assert e_out.shape == (1, 4, hidden) and torch.isfinite(e_out).all()
+        assert torch.allclose(e_out[0, 0].float(), torch.zeros(hidden, device=dev), atol=1e-6)
+        assert torch.allclose(e_out[0, 1].float(), w_ref[5].float(), atol=2e-3)
+        assert torch.allclose(e_out[0, 2].float(), e_out[0, 3].float(), atol=0.0)
+
+        # Verify GroupInt8Linear.from_concat_linears (fused gate_up/qkvz + optional bias + BK=512 & fp16)
+        l1 = nn.Linear(1024, 64, bias=True)
+        l2 = nn.Linear(1024, 73, bias=False)
+        q_cat = GroupInt8Linear.from_concat_linears([l1, l2], group_size=128, device=dev)
+        w_cat = torch.cat([l1.weight.detach(), l2.weight.detach()], dim=0).to(device=dev)
+        b_cat = torch.cat([l1.bias.detach(), torch.zeros(73)], dim=0).to(device=dev)
+        for dt in (torch.bfloat16, torch.float16):
+            for m in (1, 8):
+                xc = torch.randn((m, 1024), device=dev, dtype=dt)
+                yc = q_cat(xc)
+                yr = F.linear(xc, w_cat.to(dt), b_cat.to(dt))
+                assert yc.dtype == dt and torch.isfinite(yc).all()
+                assert F.cosine_similarity(yc.float(), yr.float(), dim=-1).min().item() > 0.9997
+
+        # Verify Vision `linear_fc2`-like shape (`in_f=4304 = 16*269`, not divisible by 32) falls back to `gs=16` cleanly
+        l_vis = nn.Linear(4304, 128, bias=True)
+        q_vis = GroupInt8Linear.from_linear(l_vis, group_size=128, device=dev)
+        assert q_vis.group_size == 16
+        for m in (1, 6):
+            xv = torch.randn((m, 4304), device=dev, dtype=torch.bfloat16)
+            yv = q_vis(xv)
+            yv_ref = F.linear(xv, l_vis.weight.to(dev, torch.bfloat16), l_vis.bias.to(dev, torch.bfloat16))
+            assert torch.isfinite(yv).all()
+            assert F.cosine_similarity(yv.float(), yv_ref.float(), dim=-1).min().item() > 0.9998
+
+
+def test_auto_quant_ladder_and_int4_mixed_and_w8a16(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify VRAM-aware `--quant auto` ladder and `int4_mixed` / `int8` W8A16 routing invariants."""
+    from types import SimpleNamespace
+    import torch.nn as nn
+    from toxsb import quantize as qm
+    from toxsb.fast_kernels import GroupInt8Linear, TiedGroupInt8Embedding, TinyGemmInt4Linear
+
+    # 1. Verify `--quant auto` VRAM tier selection across all consumer GPUs
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(qm, "supports_tinygemm_int4", lambda _dev="cuda": True)
+
+    def _mock_vram(gb: float) -> None:
+        monkeypatch.setattr(
+            torch.cuda,
+            "get_device_properties",
+            lambda _idx=0: SimpleNamespace(total_memory=int(gb * 1e9)),
+        )
+
+    for vram_gb, expected in [
+        (6.0, "int4"),
+        (8.5, "int4_g32"),
+        (10.7, "int4_mixed"),
+        (12.8, "int4_mixed"),
+        (16.0, "int8"),
+        (24.0, "bf16"),
+    ]:
+        _mock_vram(vram_gb)
+        assert choose_quant_mode("auto", device="cuda") == expected, f"vram={vram_gb}"
+
+    # 2. Verify `int4_mixed` vs `int8` W8A16 layer placement + router FP32 + lm_head policy on CUDA (if available)
+    if not torch.cuda.is_available():
+        return
+    monkeypatch.undo()
+
+    class _MiniMLP(nn.Module):
+        def __init__(self, hid: int, inter: int) -> None:
+            super().__init__()
+            self.gate_proj = nn.Linear(hid, inter, bias=False, dtype=torch.bfloat16)
+            self.up_proj = nn.Linear(hid, inter, bias=False, dtype=torch.bfloat16)
+            self.down_proj = nn.Linear(inter, hid, bias=False, dtype=torch.bfloat16)
+            self.act_fn = nn.SiLU()
+
+    class _MiniMoE(nn.Module):
+        def __init__(self, hid: int, inter: int) -> None:
+            super().__init__()
+            self.shared_expert = _MiniMLP(hid, inter)
+            self.routed_experts = nn.ModuleList([_MiniMLP(hid, inter)])
+            self.routers = nn.ModuleList([nn.Linear(hid, 1, bias=True, dtype=torch.float32)])
+
+    class _MiniModel(nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.config = SimpleNamespace(tie_word_embeddings=True)
+            self.model = nn.Module()
+            self.model.embed_tokens = nn.Embedding(64, 256, dtype=torch.bfloat16)
+            layer = nn.Module()
+            layer.mlp = _MiniMoE(256, 256)
+            self.model.layers = nn.ModuleList([layer])
+            self.model.visual = nn.Module()
+            self.model.visual.fc1 = nn.Linear(256, 4304, bias=True, dtype=torch.bfloat16)
+            self.model.visual.fc2 = nn.Linear(4304, 256, bias=True, dtype=torch.bfloat16)
+            self.lm_head = nn.Linear(256, 64, bias=False, dtype=torch.bfloat16)
+            self.lm_head.weight = self.model.embed_tokens.weight
+
+    # Test int4_mixed with auto INT8 Vision (10 GB tier): trunk=INT8, routed=INT4, visual=INT8, lm_head=INT8 tied, router=FP32
+    m_mix = _MiniModel()
+    info_mix = qm._replace_with_native_quant_stream_to_cuda(
+        m_mix,
+        mode_name="int4_mixed",
+        trunk_qtype="int8",
+        routed_qtype="int4_g64",
+        backend_name="toxsb_trunk_int8_routed_int4",
+        device="cuda",
+        vision_qtype="int8",
+        quant_lm_head=True,
+    )
+    assert info_mix["mode"] == "int4_mixed"
+    assert info_mix["lm_head_dtype"] == "int8"
+    assert info_mix["vision_dtype"] == "int8"
+    assert isinstance(m_mix.model.layers[0].mlp.shared_expert.gate_up_proj, GroupInt8Linear)
+    assert isinstance(m_mix.model.layers[0].mlp.shared_expert.down_proj, GroupInt8Linear)
+    assert isinstance(m_mix.model.layers[0].mlp.routed_experts[0].gate_up_proj, TinyGemmInt4Linear)
+    assert isinstance(m_mix.model.layers[0].mlp.routed_experts[0].down_proj, TinyGemmInt4Linear)
+    assert isinstance(m_mix.model.visual.fc1, GroupInt8Linear) and m_mix.model.visual.fc1.group_size == 128
+    assert isinstance(m_mix.model.visual.fc2, GroupInt8Linear) and m_mix.model.visual.fc2.group_size == 16
+    assert isinstance(m_mix.lm_head, GroupInt8Linear)
+    assert isinstance(m_mix.model.embed_tokens, TiedGroupInt8Embedding)
+    assert m_mix.model.layers[0].mlp.routers[0].weight.dtype == torch.float32
+
+    # Test int8 (W8A16 16 GB mode): ALL body=GroupInt8Linear, Vision & lm_head & embed_tokens stay pure BF16!
+    m_i8 = _MiniModel()
+    info_i8 = qm._replace_with_native_quant_stream_to_cuda(
+        m_i8,
+        mode_name="int8",
+        trunk_qtype="int8",
+        routed_qtype="int8",
+        backend_name="toxsb_triton_w8a16_int8",
+        device="cuda",
+        quant_lm_head=False,
+    )
+    assert info_i8["mode"] == "int8"
+    assert info_i8["lm_head_dtype"] == "bf16"
+    assert info_i8["vision_dtype"] == "bf16"
+    assert isinstance(m_i8.model.visual.fc1, nn.Linear) and m_i8.model.visual.fc1.weight.dtype == torch.bfloat16
+    assert isinstance(m_i8.model.layers[0].mlp.shared_expert.gate_up_proj, GroupInt8Linear)
+    assert isinstance(m_i8.model.layers[0].mlp.routed_experts[0].down_proj, GroupInt8Linear)
+    assert isinstance(m_i8.lm_head, nn.Linear) and m_i8.lm_head.weight.dtype == torch.bfloat16
+    assert m_i8.lm_head.weight.data_ptr() == m_i8.model.embed_tokens.weight.data_ptr()
+    assert m_i8.model.layers[0].mlp.routers[0].weight.dtype == torch.float32
+
+

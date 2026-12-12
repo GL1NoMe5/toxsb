@@ -307,10 +307,12 @@ def _cmd_check() -> int:
         print(f"Auto Quant:     {qmode}")
         if vram_gb >= 22.0:
             rec = "gen4 (9.08B + Vision, pure lossless BF16 ~18.5 GB VRAM)"
-        elif vram_gb >= 10.0:
-            rec = "gen4 (9.08B + Vision, TinyGEMM INT4 ~6.6-7.0 GB VRAM; use --quant int4_g32 or int8 for higher precision)"
-        elif vram_gb >= 8.0:
-            rec = "gen4 (9.08B + Vision, TinyGEMM INT4 ~6.6 GB VRAM, or --quant-vision for extra KV headroom)"
+        elif vram_gb >= 14.5:
+            rec = "gen4 (9.08B + Vision, native W8A16 INT8 + BF16 lm_head ~10.6 GB VRAM)"
+        elif vram_gb >= 9.5:
+            rec = "gen4 (9.08B + Vision, int4_mixed Full-Trunk-INT8 ~7.9 GB VRAM, near-BF16 accuracy)"
+        elif vram_gb >= 7.5:
+            rec = "gen4 (9.08B + Vision, int4_g32 MSE-clip ~6.8 GB VRAM; or --quant-vision for extra KV headroom)"
         elif vram_gb >= 6.0:
             rec = "gen2 (6.48B Backend+C, ~4.6 GB VRAM) or gen1 (5.34B ISO C, ~3.9 GB VRAM)"
         else:
@@ -666,12 +668,17 @@ def main(argv: list[str] | None = None) -> int:
         help="Model alias (`gen4`, `gen3`, `gen2`, `gen1`), local directory, or HuggingFace repo ID (default: gen4).",
     )
     p_serve.add_argument("--model-id", type=str, default=None, help="OpenAI model ID exposed at /v1/models.")
-    p_serve.add_argument("--quant", type=str, default="auto", choices=("auto", "int4", "int4_g32", "nf4", "int8", "bf16"))
+    p_serve.add_argument(
+        "--quant",
+        type=str,
+        default="auto",
+        choices=("auto", "int4_mixed", "int4_g32", "int4", "int8", "nf4", "bf16"),
+    )
     p_serve.add_argument("--quant-vision", action="store_true", help="Quantize Vision tower too (saves ~0.6 GB on 8 GB GPUs).")
     p_serve.add_argument(
         "--keep-bf16-lm-head",
         action="store_true",
-        help="Keep lm_head + embed_tokens in BF16 (+0.87 GB VRAM; default uses high-precision INT4 g32 tied weights).",
+        help="Force lm_head + embed_tokens in BF16 (+0.62 GB VRAM on int4*; int8 and bf16 already keep BF16 by default).",
     )
     p_serve.add_argument("--no-cuda-graph", action="store_true", help="Disable Piecewise CUDA Graphs.")
     p_serve.add_argument("--no-ui", action="store_true", help="Headless API mode (disables built-in Web Chat UI).")
