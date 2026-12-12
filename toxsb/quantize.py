@@ -42,12 +42,14 @@ from toxsb.fast_kernels import (
     FastQwen35Attention,
     FastQwen35GatedDeltaNet,
     FusedSwiGLUMLP,
+    TiedTinyGemmInt4Embedding,
     TinyGemmInt4Linear,
     fuse_full_attention_qkv,
     fuse_gated_delta_net,
     fuse_mlp_gate_up,
     fuse_rms_norms,
     install_fast_conv1d_kernel,
+    is_triton_usable,
     supports_tinygemm_int4,
 )
 
@@ -186,10 +188,15 @@ def _move_remaining_params_and_buffers(
             if b.device.type != target_dev_type or b.dtype != target_dt:
                 mod._buffers[bname] = b.to(device=device, dtype=target_dt)
 
-    # Re-tie embed_tokens <-> lm_head cleanly on GPU
+    # Re-tie embed_tokens <-> lm_head cleanly on GPU when both use standard nn.Parameter weights
     inner = getattr(model, "model", model)
     core = getattr(inner, "language_model", inner)
-    if hasattr(model, "lm_head") and hasattr(core, "embed_tokens"):
+    if (
+        hasattr(model, "lm_head")
+        and hasattr(core, "embed_tokens")
+        and isinstance(getattr(model.lm_head, "weight", None), torch.Tensor)
+        and isinstance(getattr(core.embed_tokens, "weight", None), torch.Tensor)
+    ):
         model.lm_head.weight = core.embed_tokens.weight
     if hasattr(model, "ensure_fp32_routers"):
         model.ensure_fp32_routers()
@@ -328,6 +335,7 @@ def _replace_with_tinygemm_int4_stream_to_cuda(
     device: str = "cuda",
     compute_dtype: torch.dtype = torch.bfloat16,
     quant_vision: bool = False,
+    quant_lm_head: bool = True,
     enable_fusions: bool = True,
 ) -> dict[str, Any]:
     """Stream CPU `nn.Linear` layers into PyTorch built-in `TinyGemmInt4Linear` directly on CUDA (0 external deps)."""
@@ -357,9 +365,36 @@ def _replace_with_tinygemm_int4_stream_to_cuda(
         del lin
         replaced += 1
 
+    # Quantize `lm_head` to high-precision INT4 g32 BEFORE `_move_remaining_params_and_buffers` so the
+    # 1.27 GB BF16 tied embedding matrix NEVER lands on GPU! Shares buffers with `TiedTinyGemmInt4Embedding` (0 extra VRAM).
+    lm_head_quantized = False
+    lm_head_group_size: int | None = None
+    if quant_lm_head and hasattr(model, "lm_head") and isinstance(model.lm_head, nn.Linear):
+        lm_out_f, lm_in_f = model.lm_head.weight.shape
+        if lm_out_f % 8 == 0 and lm_in_f % 32 == 0:
+            inner = getattr(model, "model", model)
+            core = getattr(inner, "language_model", inner)
+            old_lm = model.lm_head
+            old_emb = getattr(core, "embed_tokens", None)
+            is_tied = (
+                bool(getattr(getattr(model, "config", None), "tie_word_embeddings", True))
+                and isinstance(old_emb, nn.Embedding)
+                and old_emb.weight.data_ptr() == old_lm.weight.data_ptr()
+            )
+            q_lm = TinyGemmInt4Linear.from_linear(old_lm, group_size=32, device=device)
+            model.lm_head = q_lm
+            if is_tied:
+                core.embed_tokens = TiedTinyGemmInt4Embedding(q_lm, dtype=compute_dtype)
+            del old_lm, old_emb
+            gc.collect()
+            torch.cuda.empty_cache()
+            replaced += 1
+            lm_head_quantized = True
+            lm_head_group_size = int(q_lm.group_size)
+
     _move_remaining_params_and_buffers(
         model,
-        skip_types=(TinyGemmInt4Linear,),
+        skip_types=(TinyGemmInt4Linear, TiedTinyGemmInt4Embedding),
         device=device,
         compute_dtype=compute_dtype,
     )
@@ -373,6 +408,8 @@ def _replace_with_tinygemm_int4_stream_to_cuda(
         "quantized_linears": replaced,
         "skipped_shape_linears": skipped_shape,
         "quant_vision": bool(quant_vision),
+        "lm_head_quantized": bool(lm_head_quantized),
+        "lm_head_group_size": lm_head_group_size,
         "fused_mlps": fused_mlps,
         "fused_gdn": fused_gdn,
         "fused_attn": fused_attn,
@@ -536,6 +573,7 @@ def load_toxsb_for_inference(
     quant: QuantMode = "auto",
     device: str = "auto",
     quant_vision: bool = False,
+    quant_lm_head: bool = True,
     enable_fusions: bool = True,
 ) -> tuple[Any, Any, dict[str, Any]]:
     """Load standalone HuggingFace `ToxSB` release (`Gen 1..Gen 4`, `trust_remote_code=True`) with fast kernels & quantization."""
@@ -549,6 +587,8 @@ def load_toxsb_for_inference(
     is_vision = _detect_is_vision_release(model_dir)
     t_load0 = time.perf_counter()
 
+    # Probe Triton JIT once upfront (outside any CUDA Graph capture) so all kernels share cached status!
+    triton_usable = is_triton_usable(resolved_dev) if is_cuda else False
     conv1d_patched = install_fast_conv1d_kernel()
     tokenizer = AutoTokenizer.from_pretrained(model_dir, trust_remote_code=True)
     loader_cls = AutoModelForImageTextToText if is_vision else AutoModelForCausalLM
@@ -583,6 +623,7 @@ def load_toxsb_for_inference(
                 device=resolved_dev,
                 compute_dtype=torch.bfloat16,
                 quant_vision=quant_vision,
+                quant_lm_head=quant_lm_head,
                 enable_fusions=enable_fusions,
             )
             fused_mlps = int(qinfo.get("fused_mlps", 0))
@@ -595,6 +636,7 @@ def load_toxsb_for_inference(
                 device=resolved_dev,
                 compute_dtype=torch.bfloat16,
                 quant_vision=quant_vision,
+                quant_lm_head=quant_lm_head,
                 enable_fusions=enable_fusions,
             )
             fused_mlps = int(qinfo.get("fused_mlps", 0))
@@ -674,5 +716,6 @@ def load_toxsb_for_inference(
     qinfo["fused_norms"] = int(fused_norms)
     qinfo["packed_moe_layers"] = int(packed_layers)
     qinfo["fast_conv1d_triton"] = bool(conv1d_patched)
+    qinfo["triton_usable"] = bool(triton_usable)
     qinfo["total_load_sec"] = round(time.perf_counter() - t_load0, 2)
     return model, tokenizer, qinfo

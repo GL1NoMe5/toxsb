@@ -30,8 +30,61 @@ except Exception:
     tl = None  # type: ignore[assignment]
     _HAS_TRITON = False
 
+_TRITON_USABLE_CACHE: dict[int, bool] = {}
+
+
+def _triton_version_tuple() -> tuple[int, int]:
+    raw = str(getattr(triton, "__version__", "0.0"))
+    parts: list[int] = []
+    for tok in raw.split(".")[:2]:
+        digits = "".join(ch for ch in tok if ch.isdigit())
+        parts.append(int(digits) if digits else 0)
+    while len(parts) < 2:
+        parts.append(0)
+    return parts[0], parts[1]
+
+
+def is_triton_usable(device: torch.device | str | None = None) -> bool:
+    """Return True iff Triton JIT kernels compile and execute cleanly on `device` (CUDA-Graph & ROCm safe)."""
+    if not _HAS_TRITON or not torch.cuda.is_available():
+        return False
+    dev = torch.device(device) if device is not None else torch.device("cuda")
+    if dev.type != "cuda":
+        return False
+    dev_idx = int(dev.index if dev.index is not None else torch.cuda.current_device())
+    cached = _TRITON_USABLE_CACHE.get(dev_idx)
+    if cached is not None:
+        return cached
+    # Never compile a smoke kernel while capturing a CUDA Graph!
+    if torch.cuda.is_current_stream_capturing():
+        return False
+    # Check NVIDIA compute capability (skip on AMD ROCm/HIP builds)
+    if not getattr(torch.version, "hip", None):
+        major, _minor = torch.cuda.get_device_capability(dev_idx)
+        t_maj, t_min = _triton_version_tuple()
+        if major < 7 or (major == 7 and (t_maj, t_min) >= (3, 3)):
+            _TRITON_USABLE_CACHE[dev_idx] = False
+            return False
+    try:
+        x = torch.zeros((16,), device=torch.device("cuda", dev_idx), dtype=torch.float32)
+        y = torch.empty_like(x)
+        _triton_smoke_kernel[(1,)](x, y, N_EL=16)
+        torch.cuda.synchronize(dev_idx)
+        ok = bool(torch.allclose(y, torch.ones_like(y)))
+        _TRITON_USABLE_CACHE[dev_idx] = ok
+        return ok
+    except Exception as exc:
+        print(f"[ToxSB] Triton JIT probe unavailable on cuda:{dev_idx} ({exc}); falling back to PyTorch kernels.", flush=True)
+        _TRITON_USABLE_CACHE[dev_idx] = False
+        return False
+
 
 if _HAS_TRITON:
+
+    @triton.jit
+    def _triton_smoke_kernel(x_ptr, y_ptr, N_EL: tl.constexpr):
+        offs = tl.arange(0, N_EL)
+        tl.store(y_ptr + offs, tl.load(x_ptr + offs) + 1.0)
 
     @triton.jit
     def _causal_conv1d_update_k4_kernel(
@@ -140,6 +193,296 @@ if _HAS_TRITON:
         y = x * rstd * w
         tl.store(out_ptr + row * stride_x + cols, y, mask=mask)
 
+    @triton.jit
+    def _rms_norm_gated_kernel(
+        x_ptr,
+        z_ptr,
+        w_ptr,
+        out_ptr,
+        stride_x,
+        stride_z,
+        stride_o,
+        N_COLS: tl.constexpr,
+        EPS: tl.constexpr,
+        BLOCK_SIZE: tl.constexpr,
+    ):
+        """Fused single-pass `Qwen3_5RMSNormGated`: `rms_norm(x, w) * silu(z)` (1 kernel vs 8 eager ops)."""
+        row = tl.program_id(0).to(tl.int64)
+        cols = tl.arange(0, BLOCK_SIZE)
+        mask = cols < N_COLS
+        x = tl.load(x_ptr + row * stride_x + cols, mask=mask, other=0.0).to(tl.float32)
+        z = tl.load(z_ptr + row * stride_z + cols, mask=mask, other=0.0).to(tl.float32)
+        w = tl.load(w_ptr + cols, mask=mask, other=0.0).to(tl.float32)
+        var = tl.sum(x * x, axis=0) / N_COLS
+        rstd = tl.rsqrt(var + EPS)
+        y = (x * rstd) * w * (z * tl.sigmoid(z))
+        tl.store(out_ptr + row * stride_o + cols, y, mask=mask)
+
+    @triton.jit
+    def _fused_swiglu_kernel(
+        gu_ptr,
+        out_ptr,
+        stride_gu,
+        stride_out,
+        D: tl.constexpr,
+        BLOCK_D: tl.constexpr,
+    ):
+        """Fused single-pass `silu(gu[:, :D]) * gu[:, D:]` (eliminates split + strided double-read)."""
+        m = tl.program_id(0).to(tl.int64)
+        pid_d = tl.program_id(1).to(tl.int64)
+        d_offs = pid_d * BLOCK_D + tl.arange(0, BLOCK_D)
+        mask = d_offs < D
+        base = m * stride_gu
+        g = tl.load(gu_ptr + base + d_offs, mask=mask, other=0.0).to(tl.float32)
+        u = tl.load(gu_ptr + base + D + d_offs, mask=mask, other=0.0).to(tl.float32)
+        h = (g * tl.sigmoid(g)) * u
+        tl.store(out_ptr + m * stride_out + d_offs, h, mask=mask)
+
+    @triton.jit
+    def _gated_delta_recurrent_step_kernel(
+        q_ptr,
+        k_ptr,
+        v_ptr,
+        b_ptr,
+        a_ptr,
+        neg_a_ptr,
+        dt_bias_ptr,
+        state_ptr,
+        out_ptr,
+        stride_qb,
+        stride_qh,
+        stride_kb,
+        stride_kh,
+        stride_vb,
+        stride_vh,
+        stride_bb,
+        stride_ab,
+        stride_sb,
+        stride_sh,
+        stride_sk,
+        stride_ob,
+        stride_oh,
+        Q_SCALE: tl.constexpr,
+        HK: tl.constexpr,
+        HV: tl.constexpr,
+        DK: tl.constexpr,
+        DV: tl.constexpr,
+        BLOCK_V: tl.constexpr,
+    ):
+        """Fused single-pass `T=1` GatedDeltaNet recurrent update (1 SRAM pass vs 4 DRAM passes, 0 FLA deps)."""
+        pid_bh = tl.program_id(0)
+        pid_v = tl.program_id(1)
+        b_idx = (pid_bh // HV).to(tl.int64)
+        hv = (pid_bh % HV).to(tl.int64)
+        hk = hv // (HV // HK)
+
+        k_offs = tl.arange(0, DK).to(tl.int64)
+        v_offs = (pid_v * BLOCK_V + tl.arange(0, BLOCK_V)).to(tl.int64)
+
+        q_f = tl.load(q_ptr + b_idx * stride_qb + hk * stride_qh + k_offs).to(tl.float32)
+        k_f = tl.load(k_ptr + b_idx * stride_kb + hk * stride_kh + k_offs).to(tl.float32)
+        q_norm = q_f * tl.rsqrt(tl.sum(q_f * q_f, axis=0) + 1e-6) * Q_SCALE
+        k_norm = k_f * tl.rsqrt(tl.sum(k_f * k_f, axis=0) + 1e-6)
+
+        b_val = tl.load(b_ptr + b_idx * stride_bb + hv).to(tl.float32)
+        a_val = tl.load(a_ptr + b_idx * stride_ab + hv).to(tl.float32)
+        neg_a = tl.load(neg_a_ptr + hv).to(tl.float32)
+        dt_b = tl.load(dt_bias_ptr + hv).to(tl.float32)
+        beta = tl.sigmoid(b_val)
+        x_sp = a_val + dt_b
+        x_safe = tl.minimum(x_sp, 20.0)
+        sp = tl.where(x_sp > 20.0, x_sp, tl.log(1.0 + tl.exp(x_safe)))
+        decay = tl.exp(neg_a * sp)
+
+        s_ptrs = state_ptr + b_idx * stride_sb + hv * stride_sh + k_offs[:, None] * stride_sk + v_offs[None, :]
+        state_tile = tl.load(s_ptrs).to(tl.float32)
+        state_tile = state_tile * decay
+
+        kv_mem = tl.sum(k_norm[:, None] * state_tile, axis=0)
+        v_f = tl.load(v_ptr + b_idx * stride_vb + hv * stride_vh + v_offs).to(tl.float32)
+        delta = (v_f - kv_mem) * beta
+        state_tile = state_tile + k_norm[:, None] * delta[None, :]
+        tl.store(s_ptrs, state_tile)
+
+        out_f = tl.sum(q_norm[:, None] * state_tile, axis=0)
+        tl.store(out_ptr + b_idx * stride_ob + hv * stride_oh + v_offs, out_f)
+
+    @triton.jit
+    def _tinygemm_embed_lookup_kernel(
+        ids_ptr,
+        w_flat_ptr,
+        sz_ptr,
+        wi_ptr,
+        sh_ptr,
+        out_ptr,
+        stride_w_blk: tl.constexpr,
+        stride_w_kb: tl.constexpr,
+        stride_sz_g: tl.constexpr,
+        stride_sz_v: tl.constexpr,
+        N_KB: tl.constexpr,
+        TILE_K: tl.constexpr,
+        GROUP_SIZE: tl.constexpr,
+        N_VOCAB: tl.constexpr,
+    ):
+        """Zero-duplicate-VRAM tied embedding lookup directly from `TinyGemmInt4Linear` `(w_packed, scales_and_zeros)`."""
+        m = tl.program_id(0).to(tl.int64)
+        kb = tl.program_id(1).to(tl.int64)
+        tid = tl.load(ids_ptr + m).to(tl.int64)
+        tid = tl.maximum(0, tl.minimum(tid, N_VOCAB - 1))
+        blk = tid >> 3
+        row = tid & 7
+
+        k_offs = tl.arange(0, TILE_K).to(tl.int64)
+        wi = tl.load(wi_ptr + row * TILE_K + k_offs).to(tl.int64)
+        sh = tl.load(sh_ptr + row * TILE_K + k_offs).to(tl.int32)
+        words = tl.load(w_flat_ptr + blk * stride_w_blk + kb * stride_w_kb + wi)
+        q = ((words >> sh) & 0xF).to(tl.float32)
+
+        g_idx = (kb * TILE_K + k_offs) // GROUP_SIZE
+        sz_off = g_idx * stride_sz_g + tid * stride_sz_v
+        sc = tl.load(sz_ptr + sz_off).to(tl.float32)
+        zp = tl.load(sz_ptr + sz_off + 1).to(tl.float32)
+        val = (q - 8.0) * sc + zp
+        tl.store(out_ptr + m * (N_KB * TILE_K) + kb * TILE_K + k_offs, val)
+
+    @triton.jit
+    def _gqa_flash_decode_stage1_kernel(
+        q_ptr,
+        k_ptr,
+        v_ptr,
+        cache_pos_ptr,
+        partial_o_ptr,
+        partial_lse_ptr,
+        stride_q_kv,
+        stride_q_g,
+        stride_k_kv,
+        stride_k_n,
+        stride_v_kv,
+        stride_v_n,
+        SCALING: tl.constexpr,
+        MAX_CAP: tl.constexpr,
+        G: tl.constexpr,
+        G_PAD: tl.constexpr,
+        HEAD_DIM: tl.constexpr,
+        BLOCK_N: tl.constexpr,
+        MAX_SPLITS: tl.constexpr,
+    ):
+        """Dynamic-`cur_len` Split-K GQA Flash-Decoding Stage 1 (CUDA-Graph safe, 0 wasted empty-slot reads!)."""
+        kv_h = tl.program_id(0).to(tl.int64)
+        split_id = tl.program_id(1)
+
+        cur_len = tl.minimum(tl.load(cache_pos_ptr).to(tl.int32) + 1, MAX_CAP)
+        cur_len = tl.maximum(cur_len, 0)
+        total_tiles = (cur_len + BLOCK_N - 1) // BLOCK_N
+        active_splits = tl.minimum(total_tiles, MAX_SPLITS)
+        if split_id >= active_splits:
+            return
+
+        base = total_tiles // active_splits
+        rem = total_tiles % active_splits
+        tile_start = split_id * base + tl.minimum(split_id, rem)
+        tile_end = tile_start + base + tl.where(split_id < rem, 1, 0)
+
+        g_offs = tl.arange(0, G_PAD).to(tl.int64)
+        g_mask = g_offs < G
+        d_offs = tl.arange(0, HEAD_DIM).to(tl.int64)
+
+        q = tl.load(
+            q_ptr + kv_h * stride_q_kv + g_offs[:, None] * stride_q_g + d_offs[None, :],
+            mask=g_mask[:, None],
+            other=0.0,
+        )
+
+        m_i = tl.full((G_PAD,), -float("inf"), dtype=tl.float32)
+        l_i = tl.zeros((G_PAD,), dtype=tl.float32)
+        acc = tl.zeros((G_PAD, HEAD_DIM), dtype=tl.float32)
+
+        k_base = k_ptr + kv_h * stride_k_kv
+        v_base = v_ptr + kv_h * stride_v_kv
+
+        for t in range(tile_start, tile_end):
+            n_offs = t * BLOCK_N + tl.arange(0, BLOCK_N)
+            n_mask = n_offs < cur_len
+            n64 = n_offs.to(tl.int64)
+            k = tl.load(
+                k_base + n64[:, None] * stride_k_n + d_offs[None, :],
+                mask=n_mask[:, None],
+                other=0.0,
+            )
+            qk = tl.dot(q, tl.trans(k), out_dtype=tl.float32) * SCALING
+            qk = tl.where(n_mask[None, :], qk, -float("inf"))
+            m_ij = tl.max(qk, axis=1)
+            m_new = tl.maximum(m_i, m_ij)
+            alpha = tl.exp(m_i - m_new)
+            p = tl.exp(qk - m_new[:, None])
+            v = tl.load(
+                v_base + n64[:, None] * stride_v_n + d_offs[None, :],
+                mask=n_mask[:, None],
+                other=0.0,
+            )
+            l_i = l_i * alpha + tl.sum(p, axis=1)
+            acc = acc * alpha[:, None] + tl.dot(p.to(v.dtype), v, out_dtype=tl.float32)
+            m_i = m_new
+
+        inv_l = 1.0 / tl.maximum(l_i, 1e-12)
+        o_split = acc * inv_l[:, None]
+        lse = m_i + tl.log(tl.maximum(l_i, 1e-12))
+
+        s64 = split_id.to(tl.int64)
+        slot = kv_h * MAX_SPLITS + s64
+        tl.store(
+            partial_o_ptr + slot * (G * HEAD_DIM) + g_offs[:, None] * HEAD_DIM + d_offs[None, :],
+            o_split,
+            mask=g_mask[:, None],
+        )
+        tl.store(partial_lse_ptr + slot * G + g_offs, lse, mask=g_mask)
+
+    @triton.jit
+    def _gqa_flash_decode_stage2_kernel(
+        partial_o_ptr,
+        partial_lse_ptr,
+        cache_pos_ptr,
+        out_ptr,
+        MAX_CAP: tl.constexpr,
+        G: tl.constexpr,
+        HEAD_DIM: tl.constexpr,
+        BLOCK_N: tl.constexpr,
+        MAX_SPLITS: tl.constexpr,
+    ):
+        """Dynamic-`cur_len` Split-K GQA Flash-Decoding Stage 2 logsumexp reduction (reads ONLY active splits!)."""
+        kv_h = tl.program_id(0).to(tl.int64)
+        g_id = tl.program_id(1).to(tl.int64)
+
+        cur_len = tl.minimum(tl.load(cache_pos_ptr).to(tl.int32) + 1, MAX_CAP)
+        cur_len = tl.maximum(cur_len, 0)
+        total_tiles = (cur_len + BLOCK_N - 1) // BLOCK_N
+        active_splits = tl.minimum(total_tiles, MAX_SPLITS)
+
+        d_offs = tl.arange(0, HEAD_DIM).to(tl.int64)
+        out_row = out_ptr + (kv_h * G + g_id) * HEAD_DIM + d_offs
+        if active_splits <= 0:
+            tl.store(out_row, tl.zeros((HEAD_DIM,), dtype=tl.float32))
+            return
+
+        max_lse = tl.full((1,), -float("inf"), dtype=tl.float32)
+        for s in range(0, active_splits):
+            s64 = tl.full((), s, dtype=tl.int64)
+            lse_s = tl.load(partial_lse_ptr + (kv_h * MAX_SPLITS + s64) * G + g_id)
+            max_lse = tl.maximum(max_lse, lse_s)
+
+        acc_o = tl.zeros((HEAD_DIM,), dtype=tl.float32)
+        sum_w = tl.zeros((1,), dtype=tl.float32)
+        for s in range(0, active_splits):
+            s64 = tl.full((), s, dtype=tl.int64)
+            lse_s = tl.load(partial_lse_ptr + (kv_h * MAX_SPLITS + s64) * G + g_id)
+            w_s = tl.exp(lse_s - max_lse)
+            o_s = tl.load(partial_o_ptr + ((kv_h * MAX_SPLITS + s64) * G + g_id) * HEAD_DIM + d_offs)
+            acc_o = acc_o + o_s * w_s
+            sum_w = sum_w + w_s
+
+        out_val = acc_o / tl.maximum(sum_w, 1e-12)
+        tl.store(out_row, out_val)
+
 
 def triton_causal_conv1d_update(
     hidden_states: torch.Tensor,
@@ -161,7 +504,7 @@ def triton_causal_conv1d_update(
     k_size = int(weight.shape[-1])
 
     if (
-        _HAS_TRITON
+        is_triton_usable(hidden_states.device)
         and hidden_states.is_cuda
         and seq_len == 1
         and state_len == 4
@@ -230,7 +573,7 @@ def triton_causal_conv1d_fn(
     bsz, channels, seq_len = hidden_states.shape
     k_size = int(weight.shape[-1])
     if (
-        _HAS_TRITON
+        is_triton_usable(hidden_states.device)
         and hidden_states.is_cuda
         and k_size == 4
         and seq_len > 0
@@ -335,13 +678,10 @@ def _pack_weight_to_tinygemm_int4(
     scale = (w_max - w_min).clamp(min=1e-6) / 15.0
     # Center q around 8 so dequant matches TinyGEMM formula: (q - 8) * scale + zero
     zero = w_min + 8.0 * scale
-    q = torch.round((w_f32 - w_min) / scale).clamp(0, 15).to(torch.int32).reshape(out_features, in_features)
+    q = torch.round((w_f32 - w_min) / scale).clamp_(0, 15).to(torch.uint8).reshape(out_features, in_features)
 
-    # Pack two 4-bit ints per uint8 -> pass to torch._convert_weight_to_int4pack (expects int32 [N, K] or uint8 [N, K//2])
-    # In PyTorch 2.11, `_convert_weight_to_int4pack` accepts uint8 `[N, K//2]` (big-endian nibble pair) OR int32 `[N, K]`?
-    # Check cleanly: PyTorch `_convert_weight_to_int4pack` expects uint8 tensor of shape `[N, K//2]` where high nibble = even, low = odd
-    # OR int32 `[N, K]` on older/newer builds. Detect & verify at runtime!
-    q_u8 = ((q[:, 0::2] << 4) | q[:, 1::2]).to(torch.uint8).contiguous()
+    # Pack two 4-bit ints per uint8 -> pass to torch._convert_weight_to_int4pack (uint8 [N, K//2], high nibble=even)
+    q_u8 = ((q[:, 0::2] << 4) | q[:, 1::2]).contiguous()
     w_packed = torch._convert_weight_to_int4pack(q_u8, inner_k_tiles)
 
     # scale_and_zero layout for `_weight_int4pack_mm`: `[n_groups, out_features, 2]` in bfloat16
@@ -471,17 +811,40 @@ class TinyGemmInt4Linear(nn.Module):
             if cand <= gs and in_f % cand == 0:
                 gs = cand
                 break
-        if len(linears) == 1:
-            w_gpu = linears[0].weight.detach().to(device=dev, dtype=torch.bfloat16, non_blocking=True)
+        if len(linears) == 1 and out_f > 16384:
+            # Chunked row packing keeps temp VRAM < 0.35 GB even for 248,320-row `lm_head` on 8-10 GB GPUs!
+            chunk_rows = 16384
+            w_src = linears[0].weight.detach()
+            n_groups = in_f // gs
+            e0 = min(chunk_rows, out_f)
+            w_c0 = w_src[:e0].to(device=dev, dtype=torch.bfloat16, non_blocking=True)
+            wp0, sz0 = _pack_weight_to_tinygemm_int4(w_c0, group_size=gs, inner_k_tiles=inner_k_tiles)
+            del w_c0
+            w_packed = torch.empty((out_f // 8, *wp0.shape[1:]), device=dev, dtype=wp0.dtype)
+            sz = torch.empty((n_groups, out_f, 2), device=dev, dtype=torch.bfloat16)
+            w_packed[: e0 // 8].copy_(wp0)
+            sz[:, :e0, :].copy_(sz0)
+            del wp0, sz0
+            for s in range(e0, out_f, chunk_rows):
+                e = min(s + chunk_rows, out_f)
+                w_c = w_src[s:e].to(device=dev, dtype=torch.bfloat16, non_blocking=True)
+                wp_c, sz_c = _pack_weight_to_tinygemm_int4(w_c, group_size=gs, inner_k_tiles=inner_k_tiles)
+                del w_c
+                w_packed[s // 8 : e // 8].copy_(wp_c)
+                sz[:, s:e, :].copy_(sz_c)
+                del wp_c, sz_c
         else:
-            w_gpu = torch.empty((out_f, in_f), device=dev, dtype=torch.bfloat16)
-            off = 0
-            for l in linears:
-                rows = int(l.weight.shape[0])
-                w_gpu[off : off + rows].copy_(l.weight.detach(), non_blocking=True)
-                off += rows
-        w_packed, sz = _pack_weight_to_tinygemm_int4(w_gpu, group_size=gs, inner_k_tiles=inner_k_tiles)
-        del w_gpu
+            if len(linears) == 1:
+                w_gpu = linears[0].weight.detach().to(device=dev, dtype=torch.bfloat16, non_blocking=True)
+            else:
+                w_gpu = torch.empty((out_f, in_f), device=dev, dtype=torch.bfloat16)
+                off = 0
+                for l in linears:
+                    rows = int(l.weight.shape[0])
+                    w_gpu[off : off + rows].copy_(l.weight.detach(), non_blocking=True)
+                    off += rows
+            w_packed, sz = _pack_weight_to_tinygemm_int4(w_gpu, group_size=gs, inner_k_tiles=inner_k_tiles)
+            del w_gpu
         has_bias = any(l.bias is not None for l in linears)
         b_gpu: torch.Tensor | None = None
         if has_bias:
@@ -510,6 +873,7 @@ class TinyGemmInt4Linear(nn.Module):
         # Tensor Core GEMM is ~2.5-3.5x faster for long prompts (M >= 768) with bit-exact weights!
         if (
             m_rows >= 768
+            and (self.out_features * self.in_features <= 67_108_864)
             and x_2d.is_cuda
             and (not torch.cuda.is_current_stream_capturing())
         ):
@@ -531,6 +895,125 @@ class TinyGemmInt4Linear(nn.Module):
         if orig_dtype != out.dtype:
             out = out.to(orig_dtype)
         return out.reshape(*orig_shape, self.out_features)
+
+
+class TiedTinyGemmInt4Embedding(nn.Module):
+    """Zero-duplicate-VRAM tied embedding layer reading directly from `lm_head`'s `TinyGemmInt4Linear` buffers.
+
+    - Saves ~0.87 GB VRAM on `248,320 x 2,560` vocab (`1.27 GB BF16 -> 0.40 GB INT4 g32` shared with `lm_head`).
+    - Holds `lm_head` via a 1-tuple (no `nn.Module` cycle, zero duplicate buffers in `state_dict()`, `.to()`-safe).
+    - Supports arbitrary `input_ids` shapes including 0-D scalar tensors (used by Vision `get_placeholder_mask`) and `M=0`.
+    - 100% CUDA-Graph safe with a single-kernel Triton lookup (~5 us at M=1) and exact PyTorch fallback.
+    """
+
+    def __init__(self, lm_head: TinyGemmInt4Linear, *, dtype: torch.dtype = torch.bfloat16) -> None:
+        super().__init__()
+        self._lm_head_ref: tuple[TinyGemmInt4Linear] = (lm_head,)
+        self.num_embeddings = int(lm_head.out_features)
+        self.embedding_dim = int(lm_head.in_features)
+        self.dtype = dtype
+        self.padding_idx: int | None = None
+        self.tile_k = 16 * int(lm_head.inner_k_tiles)
+
+        dev = lm_head.w_packed.device
+        tables = _get_tinygemm_unpack_tables(dev, int(lm_head.inner_k_tiles))
+        if tables is None:
+            raise RuntimeError("Failed to calibrate TinyGEMM unpack tables for TiedTinyGemmInt4Embedding.")
+        inv_perm, _shifts = tables
+        word_idx = (inv_perm >> 3).reshape(8, self.tile_k).to(dtype=torch.int64).contiguous()
+        bit_shift = ((inv_perm & 7) * 4).reshape(8, self.tile_k).to(dtype=torch.int32).contiguous()
+        self.register_buffer("_word_idx_table", word_idx, persistent=False)
+        self.register_buffer("_bit_shift_table", bit_shift, persistent=False)
+
+    def forward(self, input_ids: torch.Tensor) -> torch.Tensor:
+        lm_head = self._lm_head_ref[0]
+        w_packed = lm_head.w_packed
+        sz = lm_head.scales_and_zeros
+        dev = w_packed.device
+
+        orig_shape = input_ids.shape
+        flat_ids = input_ids.reshape(-1)
+        m_rows = int(flat_ids.numel())
+        if m_rows == 0:
+            return torch.empty((*orig_shape, self.embedding_dim), device=dev, dtype=self.dtype)
+        if flat_ids.device != dev or flat_ids.dtype != torch.long:
+            flat_ids = flat_ids.to(device=dev, dtype=torch.long)
+        if not flat_ids.is_contiguous():
+            flat_ids = flat_ids.contiguous()
+
+        nb = int(w_packed.shape[0])
+        kb = int(w_packed.shape[1])
+        tile_k = self.tile_k
+        gs = int(lm_head.group_size)
+        w_flat = w_packed.reshape(nb, kb, tile_k)
+
+        if (
+            is_triton_usable(dev)
+            and w_packed.is_cuda
+            and w_packed.is_contiguous()
+            and sz.is_contiguous()
+            and (tile_k % gs == 0)
+            and ((tile_k & (tile_k - 1)) == 0)
+        ):
+            out_2d = torch.empty((m_rows, self.embedding_dim), device=dev, dtype=self.dtype)
+            _tinygemm_embed_lookup_kernel[(m_rows, kb)](
+                flat_ids,
+                w_flat,
+                sz,
+                self._word_idx_table,
+                self._bit_shift_table,
+                out_2d,
+                stride_w_blk=kb * tile_k,
+                stride_w_kb=tile_k,
+                stride_sz_g=self.num_embeddings * 2,
+                stride_sz_v=2,
+                N_KB=kb,
+                TILE_K=tile_k,
+                GROUP_SIZE=gs,
+                N_VOCAB=self.num_embeddings,
+            )
+            return out_2d.reshape(*orig_shape, self.embedding_dim)
+
+        # Exact pure-PyTorch fallback (0-D/1-D/2-D safe, CUDA-Graph safe, FP32 dequant -> BF16)
+        safe_ids = flat_ids.clamp(0, self.num_embeddings - 1)
+        blk = safe_ids >> 3
+        row = safe_ids & 7
+        w_sel = w_flat.index_select(0, blk)  # [M, kb, tile_k]
+        wi = self._word_idx_table.index_select(0, row).unsqueeze(1).expand(m_rows, kb, tile_k)
+        sh = self._bit_shift_table.index_select(0, row).unsqueeze(1)
+        words = w_sel.gather(2, wi)
+        q_f32 = ((words >> sh) & 0xF).to(torch.float32).reshape(m_rows, self.embedding_dim // gs, gs)
+        sz_sel = sz.index_select(1, safe_ids).transpose(0, 1).to(torch.float32)  # [M, n_groups, 2]
+        out_2d = ((q_f32 - 8.0) * sz_sel[:, :, 0:1] + sz_sel[:, :, 1:2]).to(self.dtype).reshape(m_rows, self.embedding_dim)
+        return out_2d.reshape(*orig_shape, self.embedding_dim)
+
+
+def triton_fused_swiglu(gu: torch.Tensor) -> torch.Tensor:
+    """Single-pass Triton `silu(gu[..., :D]) * gu[..., D:]` with pure-PyTorch fallback."""
+    orig_shape = gu.shape[:-1]
+    two_d = int(gu.shape[-1])
+    d = two_d // 2
+    if is_triton_usable(gu.device) and gu.is_cuda:
+        gu_2d = gu.reshape(-1, two_d)
+        m_rows = int(gu_2d.shape[0])
+        if m_rows == 0:
+            return torch.empty((*orig_shape, d), device=gu.device, dtype=gu.dtype)
+        if not gu_2d.is_contiguous():
+            gu_2d = gu_2d.contiguous()
+        out_2d = torch.empty((m_rows, d), device=gu.device, dtype=gu.dtype)
+        block_d = 128 if m_rows <= 4 else 256
+        grid = (m_rows, triton.cdiv(d, block_d))
+        _fused_swiglu_kernel[grid](
+            gu_2d,
+            out_2d,
+            gu_2d.stride(0),
+            out_2d.stride(0),
+            D=d,
+            BLOCK_D=block_d,
+        )
+        return out_2d.reshape(*orig_shape, d)
+    g, u = gu.chunk(2, dim=-1)
+    return F.silu(g) * u
 
 
 class FusedSwiGLUMLP(nn.Module):
@@ -587,8 +1070,11 @@ class FusedSwiGLUMLP(nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         gu = self.gate_up_proj(x)
-        g, u = gu.chunk(2, dim=-1)
-        h = F.silu(g) * u if self.hidden_act == "silu" else F.gelu(g) * u
+        if self.hidden_act == "silu":
+            h = triton_fused_swiglu(gu)
+        else:
+            g, u = gu.chunk(2, dim=-1)
+            h = F.gelu(g) * u
         return self.down_proj(h)
 
 
@@ -675,6 +1161,104 @@ def torch_fast_recurrent_gated_delta_step(
     st.addcmul_(k_f.unsqueeze(-1), delta.unsqueeze(-2))
     out = torch.matmul(q_f.unsqueeze(-2), st).squeeze(-2)     # [B, HV, DV]
     return out.unsqueeze(1).to(init_dtype), st
+
+
+def triton_gated_delta_recurrent_step(
+    query: torch.Tensor,
+    key: torch.Tensor,
+    value: torch.Tensor,
+    b: torch.Tensor,
+    a: torch.Tensor,
+    neg_a_exp: torch.Tensor,
+    dt_bias_f32: torch.Tensor,
+    state: torch.Tensor,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Fused single-pass Triton `T=1` GatedDeltaNet step (includes L2-norm, softplus decay, sigmoid beta, in-place state)."""
+    bsz, _seq, hk, dk = query.shape
+    hv, dv = int(value.shape[2]), int(value.shape[3])
+    q_3d = query[:, 0]
+    k_3d = key[:, 0]
+    v_3d = value[:, 0]
+    b_2d = b[:, 0]
+    a_2d = a[:, 0]
+    if q_3d.stride(-1) != 1:
+        q_3d = q_3d.contiguous()
+    if k_3d.stride(-1) != 1:
+        k_3d = k_3d.contiguous()
+    if v_3d.stride(-1) != 1:
+        v_3d = v_3d.contiguous()
+    if b_2d.stride(-1) != 1:
+        b_2d = b_2d.contiguous()
+    if a_2d.stride(-1) != 1:
+        a_2d = a_2d.contiguous()
+
+    st = state if (state.dtype == torch.float32 and state.is_contiguous()) else state.to(torch.float32).contiguous()
+    out_3d = torch.empty((bsz, hv, dv), device=query.device, dtype=query.dtype)
+    block_v = 32 if dv >= 32 else dv
+    grid = (bsz * hv, dv // block_v)
+    _gated_delta_recurrent_step_kernel[grid](
+        q_3d,
+        k_3d,
+        v_3d,
+        b_2d,
+        a_2d,
+        neg_a_exp,
+        dt_bias_f32,
+        st,
+        out_3d,
+        q_3d.stride(0),
+        q_3d.stride(1),
+        k_3d.stride(0),
+        k_3d.stride(1),
+        v_3d.stride(0),
+        v_3d.stride(1),
+        b_2d.stride(0),
+        a_2d.stride(0),
+        st.stride(0),
+        st.stride(1),
+        st.stride(2),
+        out_3d.stride(0),
+        out_3d.stride(1),
+        Q_SCALE=float(dk ** -0.5),
+        HK=int(hk),
+        HV=int(hv),
+        DK=int(dk),
+        DV=int(dv),
+        BLOCK_V=int(block_v),
+        num_warps=4,
+    )
+    return out_3d.unsqueeze(1), st
+
+
+def triton_rms_norm_gated(
+    x_2d: torch.Tensor,
+    z_2d: torch.Tensor,
+    weight: torch.Tensor,
+    *,
+    eps: float = 1e-6,
+) -> torch.Tensor:
+    """Single-kernel Triton `rms_norm(x, weight) * silu(z)` (matches `Qwen3_5RMSNormGated`, 0 `fla` deps)."""
+    n_rows, n_cols = int(x_2d.shape[0]), int(x_2d.shape[1])
+    if n_rows == 0:
+        return torch.empty_like(x_2d)
+    x_c = x_2d.contiguous()
+    z_c = z_2d.contiguous()
+    w_c = weight.contiguous()
+    out_2d = torch.empty_like(x_c)
+    block_size = 1 << (n_cols - 1).bit_length()
+    _rms_norm_gated_kernel[(n_rows,)](
+        x_c,
+        z_c,
+        w_c,
+        out_2d,
+        x_c.stride(0),
+        z_c.stride(0),
+        out_2d.stride(0),
+        N_COLS=n_cols,
+        EPS=float(eps),
+        BLOCK_SIZE=block_size,
+    )
+    return out_2d
 
 
 class FastQwen35GatedDeltaNet(nn.Module):
@@ -819,45 +1403,66 @@ class FastQwen35GatedDeltaNet(nn.Module):
         key = key.reshape(batch_size, seq_len, self.num_k_heads, self.head_k_dim)
         value = value.reshape(batch_size, seq_len, self.num_v_heads, self.head_v_dim)
 
-        beta = b.sigmoid()
-        g = self._neg_A_exp * F.softplus(a.float() + self._dt_bias_f32)
-
-        if recurrent_state is not None and seq_len == 1:
-            # Our zero-loop vectorized step is both faster inside CUDA Graphs (`61 us/layer` -> `72.5 tok/s` on RTX 3080)
-            # AND 100% cross-platform (Native Windows CUDA, Linux CUDA/ROCm, Apple Silicon MPS, CPU) with `< 2e-6` parity!
-            core_attn_out, last_recurrent_state = torch_fast_recurrent_gated_delta_step(
+        if (
+            recurrent_state is not None
+            and seq_len == 1
+            and query.is_cuda
+            and is_triton_usable(query.device)
+            and (self.head_k_dim & (self.head_k_dim - 1)) == 0
+            and (self.head_v_dim % 32 == 0)
+            and (self.num_v_heads % self.num_k_heads == 0)
+        ):
+            core_attn_out, last_recurrent_state = triton_gated_delta_recurrent_step(
                 query,
                 key,
                 value,
-                g=g,
-                beta=beta,
-                state=recurrent_state,
+                b,
+                a,
+                self._neg_A_exp,
+                self._dt_bias_f32,
+                recurrent_state,
             )
         else:
-            chunk_fn = (
-                q35.torch_chunk_gated_delta_rule
-                if query.is_cuda
-                else _unwrap_pure_torch_fn(q35.torch_chunk_gated_delta_rule)
-            )
-            core_attn_out, last_recurrent_state = chunk_fn(
-                query,
-                key,
-                value,
-                g=g,
-                beta=beta,
-                initial_state=recurrent_state,
-                output_final_state=cache is not None,
-                use_qk_l2norm_in_kernel=True,
-                cu_seqlens=kwargs.pop("cu_seq_lens_q", None),
-                **kwargs,
-            )
+            beta = b.sigmoid()
+            g = self._neg_A_exp * F.softplus(a.float() + self._dt_bias_f32)
+            if recurrent_state is not None and seq_len == 1:
+                # Zero-loop vectorized fallback (Apple Silicon MPS, CPU, or CUDA without Triton)
+                core_attn_out, last_recurrent_state = torch_fast_recurrent_gated_delta_step(
+                    query,
+                    key,
+                    value,
+                    g=g,
+                    beta=beta,
+                    state=recurrent_state,
+                )
+            else:
+                chunk_fn = (
+                    q35.torch_chunk_gated_delta_rule
+                    if query.is_cuda
+                    else _unwrap_pure_torch_fn(q35.torch_chunk_gated_delta_rule)
+                )
+                core_attn_out, last_recurrent_state = chunk_fn(
+                    query,
+                    key,
+                    value,
+                    g=g,
+                    beta=beta,
+                    initial_state=recurrent_state,
+                    output_final_state=cache is not None,
+                    use_qk_l2norm_in_kernel=True,
+                    cu_seqlens=kwargs.pop("cu_seq_lens_q", None),
+                    **kwargs,
+                )
 
         if cache is not None:
             cache.update_recurrent_state(last_recurrent_state, self.layer_idx)
 
         core_2d = core_attn_out.reshape(-1, self.head_v_dim)
         z_2d = z.reshape(-1, self.head_v_dim)
-        if self._fla_rms_norm_gated is not None and core_2d.is_cuda:
+        norm_act = getattr(self.norm, "activation", "silu")
+        if is_triton_usable(core_2d.device) and core_2d.is_cuda and norm_act in ("silu", "swish") and self.head_v_dim <= 4096:
+            core_2d = triton_rms_norm_gated(core_2d, z_2d, self.norm.weight, eps=self.norm_eps)
+        elif self._fla_rms_norm_gated is not None and core_2d.is_cuda:
             core_2d = self._fla_rms_norm_gated(
                 core_2d,
                 z_2d,
@@ -909,7 +1514,7 @@ class FastQwen35RMSNorm(nn.Module):
         self._block_size = 1 << (self.dim - 1).bit_length()
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        if _HAS_TRITON and x.is_cuda and self._block_size <= 8192:
+        if is_triton_usable(x.device) and x.is_cuda and self._block_size <= 8192:
             x_c = x.contiguous()
             orig_shape = x_c.shape
             x_2d = x_c.view(-1, self.dim)
@@ -986,6 +1591,77 @@ def torch_splitk_gqa_decode_attention(
     denom = (sum_s * rescale).sum(dim=1).clamp(min=1e-12)
     out = ((o_s * rescale).sum(dim=1) / denom).to(query_states.dtype)
     return out.reshape(1, n_kv * g, 1, head_dim).transpose(1, 2).contiguous()
+
+
+def triton_splitk_gqa_decode_attention(
+    query_states: torch.Tensor,
+    key_states: torch.Tensor,
+    value_states: torch.Tensor,
+    cache_pos_gpu: torch.Tensor,
+    *,
+    num_key_value_groups: int,
+    scaling: float,
+    max_splits: int = 32,
+    block_n: int = 32,
+) -> torch.Tensor:
+    """Dynamic-`cur_len` Split-K GQA Flash-Decoding in pure Triton (100% CUDA-Graph safe, 0 wasted empty-slot reads).
+
+    Reads `cur_len = cache_pos_gpu[0] + 1` inside the GPU kernel so a 16K or 32K static CUDA Graph
+    scans ONLY the live KV tokens (`0..cur_len-1`), eliminating the `8K -> 16K -> 32K` short-prompt cliff!
+    """
+    n_kv = int(key_states.shape[1])
+    max_cap = int(key_states.shape[2])
+    head_dim = int(key_states.shape[3])
+    g = int(num_key_value_groups)
+    g_pad = 16  # Ampere Tensor Core tl.dot M>=16 padding in SRAM (0 extra K/V DRAM traffic!)
+    eff_splits = int(min(max_splits, max(1, (max_cap + block_n - 1) // block_n)))
+
+    q_3d = query_states.reshape(n_kv, g, head_dim)
+    if q_3d.stride(-1) != 1:
+        q_3d = q_3d.contiguous()
+    k_3d = key_states[0]
+    v_3d = value_states[0]
+
+    partial_o = torch.empty((n_kv, eff_splits, g, head_dim), device=query_states.device, dtype=torch.float32)
+    partial_lse = torch.empty((n_kv, eff_splits, g), device=query_states.device, dtype=torch.float32)
+    out = torch.empty((1, 1, n_kv * g, head_dim), device=query_states.device, dtype=query_states.dtype)
+
+    _gqa_flash_decode_stage1_kernel[(n_kv, eff_splits)](
+        q_3d,
+        k_3d,
+        v_3d,
+        cache_pos_gpu,
+        partial_o,
+        partial_lse,
+        q_3d.stride(0),
+        q_3d.stride(1),
+        k_3d.stride(0),
+        k_3d.stride(1),
+        v_3d.stride(0),
+        v_3d.stride(1),
+        SCALING=float(scaling),
+        MAX_CAP=max_cap,
+        G=g,
+        G_PAD=g_pad,
+        HEAD_DIM=head_dim,
+        BLOCK_N=int(block_n),
+        MAX_SPLITS=eff_splits,
+        num_warps=4,
+        num_stages=1,
+    )
+    _gqa_flash_decode_stage2_kernel[(n_kv, g)](
+        partial_o,
+        partial_lse,
+        cache_pos_gpu,
+        out,
+        MAX_CAP=max_cap,
+        G=g,
+        HEAD_DIM=head_dim,
+        BLOCK_N=int(block_n),
+        MAX_SPLITS=eff_splits,
+        num_warps=4,
+    )
+    return out
 
 
 class FastQwen35Attention(nn.Module):
@@ -1074,8 +1750,34 @@ class FastQwen35Attention(nn.Module):
         if cache is not None:
             key_states, value_states = cache.update(key_states, value_states, self.layer_idx, kwargs=kwargs)
 
-        # Fast Split-K Flash-Decoding path for single-stream static-cache decode (`q_len == 1, kv_len >= 2048`)
+        # Fast dynamic-cur_len Triton Split-K Flash-Decoding (CUDA-Graph safe, 0 wasted empty-slot reads!)
+        cache_pos_gpu = getattr(cache, "cache_pos_gpu", None) if cache is not None else None
         if (
+            query_states.shape[0] == 1
+            and query_states.shape[2] == 1
+            and key_states.shape[0] == 1
+            and isinstance(cache_pos_gpu, torch.Tensor)
+            and cache_pos_gpu.is_cuda
+            and cache_pos_gpu.numel() == 1
+            and (attention_mask is None or attention_mask is getattr(cache, "attn_mask_gpu", None))
+            and self.head_dim >= 16
+            and (self.head_dim & (self.head_dim - 1)) == 0
+            and self.num_key_value_groups <= 16
+            and (not self.training)
+            and query_states.is_cuda
+            and is_triton_usable(query_states.device)
+        ):
+            attn_output = triton_splitk_gqa_decode_attention(
+                query_states,
+                key_states,
+                value_states,
+                cache_pos_gpu,
+                num_key_value_groups=self.num_key_value_groups,
+                scaling=self.scaling,
+            )
+            attn_weights = None
+        # Fallback pure-PyTorch Split-K Flash-Decoding when Triton is unavailable (`kv_len >= 2048`)
+        elif (
             query_states.shape[0] == 1
             and query_states.shape[2] == 1
             and key_states.shape[0] == 1

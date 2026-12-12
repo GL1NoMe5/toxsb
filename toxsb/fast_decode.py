@@ -50,12 +50,12 @@ def choose_default_cache_limits(device: torch.device | str = "auto") -> tuple[in
             if vram_gb >= 22.0:
                 return 16384, 65536
             if vram_gb >= 10.0:
-                return 8192, 32768
+                return 4096, 32768
             if vram_gb >= 8.0:
-                return 8192, 24576
-            return 8192, 16384
+                return 4096, 24576
+            return 4096, 16384
         except Exception:
-            return 8192, 16384
+            return 4096, 16384
     return 8192, 16384
 
 
@@ -314,26 +314,41 @@ class StaticHybridCache(Cache):
 
 
 class _IncrementalTokenDecoder:
-    """O(1) exact incremental byte-level BPE decoder (avoids O(N^2) full-sequence decode during streaming)."""
+    """O(1) exact incremental byte-level BPE decoder (caches anchor text + uses Rust fast path when available)."""
 
     def __init__(self, tokenizer: Any) -> None:
         self.tokenizer = tokenizer
+        raw = getattr(tokenizer, "_tokenizer", None)
+        self._raw_decode = raw.decode if (raw is not None and callable(getattr(raw, "decode", None))) else None
         self._anchor: list[int] = []
+        self._anchor_text: str = ""
         self._pending: list[int] = []
         self._chunks: list[str] = []
         self._total_len: int = 0
 
+    def _decode_ids(self, ids: list[int]) -> str:
+        if self._raw_decode is not None:
+            return str(self._raw_decode(ids, skip_special_tokens=False))
+        return str(self.tokenizer.decode(ids, skip_special_tokens=False))
+
     def push(self, token_id: int) -> str:
-        self._pending.append(int(token_id))
+        tid = int(token_id)
+        self._pending.append(tid)
         if self._anchor:
-            base = self.tokenizer.decode(self._anchor, skip_special_tokens=False)
-            comb = self.tokenizer.decode(self._anchor + self._pending, skip_special_tokens=False)
-            piece = comb[len(base) :] if comb.startswith(base) else self.tokenizer.decode(self._pending, skip_special_tokens=False)
+            base = self._anchor_text
+            comb = self._decode_ids(self._anchor + self._pending)
+            piece = comb[len(base) :] if comb.startswith(base) else self._decode_ids(self._pending)
         else:
-            piece = self.tokenizer.decode(self._pending, skip_special_tokens=False)
+            piece = self._decode_ids(self._pending)
         if "\ufffd" in piece:
             return ""
-        self._anchor = [int(token_id)]
+        if len(self._pending) == 1:
+            self._anchor = [tid]
+            self._anchor_text = piece
+        else:
+            # Multi-token UTF-8 sequence (e.g. Cyrillic/emoji): single trailing token isn't valid standalone UTF-8
+            self._anchor = []
+            self._anchor_text = ""
         self._pending = []
         if piece:
             self._chunks.append(piece)
@@ -343,8 +358,10 @@ class _IncrementalTokenDecoder:
     def flush(self) -> str:
         if not self._pending:
             return ""
-        piece = self.tokenizer.decode(self._pending, skip_special_tokens=False)
+        piece = self._decode_ids(self._pending)
         self._pending = []
+        self._anchor = []
+        self._anchor_text = ""
         if piece:
             self._chunks.append(piece)
             self._total_len += len(piece)
@@ -423,10 +440,21 @@ def sample_next_token_gpu(
     `logits`: `[vocab_size]` or `[1, vocab_size]` tensor on GPU/CPU.
     Returns scalar `int64` tensor `[1]` on the same device.
     """
+    rp = float(repetition_penalty)
+    pp = float(presence_penalty)
+    fp = float(frequency_penalty)
+    # Zero-cast greedy fast path: BF16 -> FP32 is strictly order-preserving so argmax is 100% bit-exact!
+    if (
+        ((not do_sample) or float(temperature) <= 1e-4)
+        and (rp == 1.0 or rp <= 0.0 or seen_mask is None)
+        and (pp == 0.0 or gen_counts is None)
+        and (fp == 0.0 or gen_counts is None)
+    ):
+        return torch.argmax(logits.reshape(-1), dim=-1, keepdim=True)
+
     scores = logits.reshape(-1).to(torch.float32)
 
     # Exact HF RepetitionPenaltyLogitsProcessor on all seen tokens (prompt + generated)
-    rp = float(repetition_penalty)
     if rp != 1.0 and rp > 0.0 and seen_mask is not None:
         scores = torch.where(
             seen_mask,
@@ -435,8 +463,6 @@ def sample_next_token_gpu(
         )
 
     # OpenAI presence_penalty and frequency_penalty on generated tokens
-    pp = float(presence_penalty)
-    fp = float(frequency_penalty)
     if gen_counts is not None:
         if pp != 0.0:
             scores = scores - torch.where(gen_counts > 0, pp, 0.0)
@@ -539,7 +565,11 @@ class _PiecewiseGraphBundle:
 
         tcfg = _get_text_config(model)
         hid = int(tcfg.hidden_size)
-        vocab = int(getattr(tcfg, "vocab_size", model.lm_head.weight.shape[0]))
+        vocab = int(
+            getattr(tcfg, "vocab_size", 0)
+            or getattr(model.lm_head, "out_features", 0)
+            or model.lm_head.weight.shape[0]
+        )
         self.layer_types = cache.layer_types
 
         # Static fixed-address decode I/O buffers
@@ -739,11 +769,13 @@ class ToxSBFastDecoder:
         self.core = _get_text_backbone(model)
         self.text_config = _get_text_config(model)
         self.device = next(model.parameters()).device
-        self.dtype = (
-            self.core.embed_tokens.weight.dtype
-            if hasattr(self.core, "embed_tokens")
-            else torch.bfloat16
-        )
+        embed = getattr(self.core, "embed_tokens", None)
+        if embed is not None and isinstance(getattr(embed, "weight", None), torch.Tensor):
+            self.dtype = embed.weight.dtype
+        elif embed is not None and isinstance(getattr(embed, "dtype", None), torch.dtype):
+            self.dtype = embed.dtype
+        else:
+            self.dtype = torch.bfloat16
 
         # Ensure packed FP32 router fast path is initialized ONCE (before any CUDA Graph capture so ptrs never change!)
         if hasattr(model, "enable_fast_inference"):
@@ -1054,15 +1086,12 @@ class ToxSBFastDecoder:
             return None
 
     def warmup(self, *, warm_delta_prefill: bool = True) -> None:
-        """Pre-capture Piecewise CUDA Graphs and pre-warm cold + delta prefill kernels, then clear warmup cache."""
-        if self._cache is not None and self._can_use_cuda_graph:
-            self._ensure_graph_bundle(self._cache)
-            if hasattr(self.model, "reset_toxsb_router_states"):
-                self.model.reset_toxsb_router_states(active=False)
-
+        """Warm prefill + delta-prefill kernels FIRST (initializes cuBLAS/Triton handles), then capture CUDA Graphs."""
         if warm_delta_prefill and self.device.type == "cuda":
+            saved_can_graph = self._can_use_cuda_graph
+            self._can_use_cuda_graph = False
             try:
-                # Step 1: tiny cold prefill (8 tokens) -> captures `prompt` prefix snapshot & warms initial prefill kernels
+                # Step 1: tiny cold prefill (8 tokens) -> warms initial prefill kernels & captures `prompt` snapshot
                 ids1 = torch.full((1, 8), 1, device=self.device, dtype=torch.long)
                 mask1 = torch.ones_like(ids1)
                 self.generate(
@@ -1081,12 +1110,19 @@ class ToxSBFastDecoder:
                     use_prefix_cache=True,
                 )
             finally:
+                self._can_use_cuda_graph = saved_can_graph
                 # Never pollute user's live prefix cache or router state with dummy warmup tokens
                 self.reset_prefix_cache()
                 if self._cache is not None:
                     self._cache.reset()
                 if hasattr(self.model, "reset_toxsb_router_states"):
                     self.model.reset_toxsb_router_states(active=False)
+                torch.cuda.empty_cache()
+
+        if self._cache is not None and self._can_use_cuda_graph:
+            self._ensure_graph_bundle(self._cache)
+            if hasattr(self.model, "reset_toxsb_router_states"):
+                self.model.reset_toxsb_router_states(active=False)
 
     def _build_dynamic_cache_from_cpu_state(
         self,

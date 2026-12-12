@@ -122,6 +122,25 @@ if ($uvCmd) {
     if ($LASTEXITCODE -ne 0) { throw "ToxSB package install failed with exit code $LASTEXITCODE" }
 }
 
+# 3. Best-effort Triton on Native Windows CUDA (bundles TinyCC + ptxas, zero MSVC/CUDA Toolkit required!)
+if ($resolvedBackend -eq "cuda") {
+    $tritonSpec = (& $venvPython -c "import torch; p=torch.__version__.split('+')[0].split('.'); mj,mn=int(p[0]),int(p[1]); m={(2,8):'triton-windows>=3.4.0,<3.5.0',(2,9):'triton-windows>=3.5.0,<3.6.0',(2,10):'triton-windows>=3.6.0,<3.7.0',(2,11):'triton-windows>=3.6.0,<3.7.0',(2,12):'triton-windows>=3.7.0,<3.8.0',(2,13):'triton-windows>=3.7.0,<3.8.0'}; print(m.get((mj,mn),'triton-windows>=3.3.0'))" 2>$null | Select-Object -First 1)
+    if (-not $tritonSpec) { $tritonSpec = "triton-windows>=3.3.0" }
+    Write-Host "[ToxSB] Installing $tritonSpec for fused GPU kernels (zero MSVC required)..." -ForegroundColor Cyan
+    try {
+        if ($uvCmd) {
+            & uv pip install --python $venvPython $tritonSpec
+        } else {
+            & $venvPython -m pip install $tritonSpec
+        }
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "[ToxSB] Optional triton-windows install skipped (exit $LASTEXITCODE); ToxSB will use built-in PyTorch fallback." -ForegroundColor Yellow
+        }
+    } catch {
+        Write-Host "[ToxSB] Optional triton-windows install skipped ($($_.Exception.Message)); ToxSB will use built-in PyTorch fallback." -ForegroundColor Yellow
+    }
+}
+
 Write-Host ""
 Write-Host "[ToxSB] Running hardware & kernel self-check..." -ForegroundColor Cyan
 & $toxsbExe check

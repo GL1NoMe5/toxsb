@@ -39,8 +39,12 @@ Repository = "https://github.com/GL1NoMe5/toxsb"
 Models = "https://huggingface.co/ToxGl"
 
 [project.optional-dependencies]
+windows = [
+    "triton-windows>=3.3.0; sys_platform == 'win32'",
+]
 fast = [
-    "flash-linear-attention",
+    "triton-windows>=3.3.0; sys_platform == 'win32'",
+    "flash-linear-attention; sys_platform == 'linux'",
 ]
 legacy-gpu = [
     "bitsandbytes>=0.45.0",

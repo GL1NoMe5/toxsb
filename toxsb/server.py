@@ -469,6 +469,7 @@ class ToxSBEngine:
         quant: QuantMode = "auto",
         device: str = "auto",
         quant_vision: bool = False,
+        quant_lm_head: bool = True,
         use_cuda_graph: bool = True,
         default_cache_len: int | str = "auto",
         max_cache_cap: int | str = "auto",
@@ -479,7 +480,11 @@ class ToxSBEngine:
         self.lock = threading.Lock()
         resolved_dev = _resolve_device(device)
         self.model, self.tokenizer, self.load_info = load_toxsb_for_inference(
-            self.model_dir, quant=quant, device=resolved_dev, quant_vision=quant_vision
+            self.model_dir,
+            quant=quant,
+            device=resolved_dev,
+            quant_vision=quant_vision,
+            quant_lm_head=quant_lm_head,
         )
         self.has_vision = bool(getattr(self.model, "has_vision", False))
         self.image_processor = _load_image_processor(self.model_dir) if self.has_vision else None
@@ -980,6 +985,11 @@ class _StreamThinkAndToolSplitter:
         return emitted
 
 
+class _ToxSBHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
 def make_handler(
     engine: ToxSBEngine,
     *,
@@ -990,6 +1000,7 @@ def make_handler(
 
     class ToxSBRequestHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
+        disable_nagle_algorithm = True
 
         def log_message(self, fmt: str, *args: Any) -> None:
             print(f"[ToxSB-HTTP] {self.address_string()} - {fmt % args}", flush=True)
@@ -1253,8 +1264,30 @@ def make_handler(
 
             def _write_sse(obj: dict[str, Any] | str) -> bool:
                 try:
-                    line = f"data: {obj}\n\n" if isinstance(obj, str) else f"data: {json.dumps(obj, ensure_ascii=False)}\n\n"
+                    line = f"data: {obj}\n\n" if isinstance(obj, str) else f"data: {json.dumps(obj, ensure_ascii=False, separators=(',', ':'))}\n\n"
                     self.wfile.write(line.encode("utf-8"))
+                    self.wfile.flush()
+                    return True
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+                    return False
+
+            sse_delta_prefix = (
+                f'data: {{"id":{json.dumps(req_id)},"object":"chat.completion.chunk",'
+                f'"created":{created},"model":{json.dumps(engine.model_id, ensure_ascii=False)},'
+                f'"choices":[{{"index":0,"delta":{{'
+            )
+            sse_delta_suffix = '},"finish_reason":null}]}\n\n'
+
+            def _write_sse_deltas(deltas: list[tuple[str, Any]]) -> bool:
+                if not deltas:
+                    return True
+                try:
+                    parts: list[str] = []
+                    for field, chunk_val in deltas:
+                        parts.append(
+                            f"{sse_delta_prefix}{json.dumps(field)}:{json.dumps(chunk_val, ensure_ascii=False, separators=(',', ':'))}{sse_delta_suffix}"
+                        )
+                    self.wfile.write("".join(parts).encode("utf-8"))
                     self.wfile.flush()
                     return True
                 except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
@@ -1322,41 +1355,38 @@ def make_handler(
                 ):
                     stop_ev.set()
 
-                while True:
+                saw_eof = False
+                while not saw_eof:
                     text_piece = chunk_q.get()
                     if text_piece is None:
+                        saw_eof = True
                         break
+                    batch_pieces = [text_piece]
+                    while True:
+                        try:
+                            nxt_piece = chunk_q.get_nowait()
+                        except queue.Empty:
+                            break
+                        if nxt_piece is None:
+                            saw_eof = True
+                            break
+                        batch_pieces.append(nxt_piece)
                     if stop_ev.is_set():
                         continue
-                    for field, chunk_val in splitter.feed(text_piece):
-                        ok = _write_sse(
-                            {
-                                "id": req_id,
-                                "object": "chat.completion.chunk",
-                                "created": created,
-                                "model": engine.model_id,
-                                "choices": [{"index": 0, "delta": {field: chunk_val}, "finish_reason": None}],
-                            }
-                        )
-                        if not ok:
-                            stop_ev.set()
-                            break
+                    deltas_out: list[tuple[str, Any]] = []
+                    for piece_item in batch_pieces:
+                        deltas_out.extend(splitter.feed(piece_item))
+                    if deltas_out and not _write_sse_deltas(deltas_out):
+                        stop_ev.set()
 
                 worker.join(timeout=60.0)
                 if gen_result["err"] and not stop_ev.is_set():
                     _write_sse({"error": {"message": f"Generation failed: {gen_result['err']}"}})
                     _write_sse("[DONE]")
                 elif not stop_ev.is_set():
-                    for field, chunk_val in splitter.flush():
-                        _write_sse(
-                            {
-                                "id": req_id,
-                                "object": "chat.completion.chunk",
-                                "created": created,
-                                "model": engine.model_id,
-                                "choices": [{"index": 0, "delta": {field: chunk_val}, "finish_reason": None}],
-                            }
-                        )
+                    flushed_deltas = splitter.flush()
+                    if flushed_deltas:
+                        _write_sse_deltas(flushed_deltas)
                     dec_res_s: FastDecodeResult | None = gen_result["res"]
                     comp_tokens = dec_res_s.completion_tokens if dec_res_s is not None else 0
                     cached_toks_s = dec_res_s.cached_prompt_tokens if dec_res_s is not None else 0
@@ -1411,13 +1441,18 @@ def main() -> None:
     p.add_argument("--model-id", type=str, default="toxsb-gen4")
     p.add_argument("--quant", type=str, default="auto", choices=("auto", "int4", "int4_g32", "nf4", "int8", "bf16"))
     p.add_argument("--quant-vision", action="store_true", help="Also quantize Vision tower (for 8 GB GPUs).")
+    p.add_argument(
+        "--keep-bf16-lm-head",
+        action="store_true",
+        help="Keep lm_head + embed_tokens in BF16 (+0.87 GB VRAM; default uses high-precision INT4 g32 tied weights).",
+    )
     p.add_argument("--no-cuda-graph", action="store_true", help="Disable Piecewise CUDA Graphs (use eager fast decode).")
     p.add_argument("--no-ui", action="store_true", help="Run headless OpenAI API only (disable Web Chat UI on /).")
     p.add_argument(
         "--default-cache-len",
         type=str,
         default="auto",
-        help="Initial StaticHybridCache capacity in tokens, or 'auto' (8192 on 8-16GB VRAM with automatic lazy growth to 16K/24K/32K; 16384 on >=22GB).",
+        help="Initial StaticHybridCache capacity in tokens, or 'auto' (4096 on 8-16GB CUDA VRAM with automatic lazy growth to 8K/16K/24K/32K; 16384 on >=22GB).",
     )
     p.add_argument(
         "--max-cache-len",
@@ -1455,6 +1490,7 @@ def main() -> None:
         quant=args.quant,  # type: ignore[arg-type]
         device=resolved_dev,
         quant_vision=bool(args.quant_vision),
+        quant_lm_head=not bool(args.keep_bf16_lm_head),
         use_cuda_graph=not bool(args.no_cuda_graph),
         default_cache_len=_parse_cache_arg(args.default_cache_len),
         max_cache_cap=_parse_cache_arg(args.max_cache_len),
@@ -1474,7 +1510,7 @@ def main() -> None:
         f"[ToxSB] OpenAI API:   http://127.0.0.1:{args.port}/v1/chat/completions",
         flush=True,
     )
-    server = ThreadingHTTPServer(
+    server = _ToxSBHTTPServer(
         (args.host, int(args.port)),
         make_handler(engine, enable_ui=not bool(args.no_ui), api_key=args.api_key),
     )

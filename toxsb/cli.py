@@ -272,7 +272,7 @@ def _detect_system_ram_gb() -> float | None:
 def _cmd_check() -> int:
     import torch
 
-    from toxsb.fast_kernels import supports_tinygemm_int4
+    from toxsb.fast_kernels import is_triton_usable, supports_tinygemm_int4
     from toxsb.quantize import choose_quant_mode
 
     os_name = platform.system()
@@ -295,10 +295,14 @@ def _cmd_check() -> int:
         cc = f"sm_{props.major}{props.minor}" if not hip_ver else f"ROCm {hip_ver}"
         backend_tag = f"AMD ROCm {hip_ver} (experimental)" if hip_ver else f"NVIDIA CUDA {cuda_ver or 'unknown'}"
         tiny_ok = supports_tinygemm_int4("cuda")
+        triton_ok = is_triton_usable("cuda")
         qmode = choose_quant_mode("auto", device="cuda")
         print(f"Accelerator:    {props.name} ({vram_gb:.2f} GB VRAM, {cc}, {backend_tag})")
         print(
             f"TinyGEMM INT4:  {'YES (built-in PyTorch kernel, 0 external deps, CUDA-Graph safe)' if tiny_ok else 'NO (fallback to bitsandbytes NF4 / BF16)'}"
+        )
+        print(
+            f"Triton Kernels: {'YES (fused RMSNorm + GatedDeltaNet + dynamic-len Flash-Decoding active)' if triton_ok else 'NO (using pure-PyTorch fallback; install triton-windows on Windows CUDA for extra speed)'}"
         )
         print(f"Auto Quant:     {qmode}")
         if vram_gb >= 22.0:
@@ -343,7 +347,7 @@ def _cmd_check() -> int:
         print("Recommended:    gen1 (5.34B ISO C, lightest model for CPU testing)")
 
     for pkg, note in (
-        ("triton", "optional Linux/WSL kernel speedup"),
+        ("triton", "Triton fused kernels (Windows triton-windows / Linux)"),
         ("fla", "optional Linux/WSL GatedDeltaNet prefill speedup"),
         ("bitsandbytes", "optional legacy Turing GPU NF4/INT8 fallback"),
         ("huggingface_hub", "Hub model downloads"),
@@ -664,13 +668,18 @@ def main(argv: list[str] | None = None) -> int:
     p_serve.add_argument("--model-id", type=str, default=None, help="OpenAI model ID exposed at /v1/models.")
     p_serve.add_argument("--quant", type=str, default="auto", choices=("auto", "int4", "int4_g32", "nf4", "int8", "bf16"))
     p_serve.add_argument("--quant-vision", action="store_true", help="Quantize Vision tower too (saves ~0.6 GB on 8 GB GPUs).")
+    p_serve.add_argument(
+        "--keep-bf16-lm-head",
+        action="store_true",
+        help="Keep lm_head + embed_tokens in BF16 (+0.87 GB VRAM; default uses high-precision INT4 g32 tied weights).",
+    )
     p_serve.add_argument("--no-cuda-graph", action="store_true", help="Disable Piecewise CUDA Graphs.")
     p_serve.add_argument("--no-ui", action="store_true", help="Headless API mode (disables built-in Web Chat UI).")
     p_serve.add_argument(
         "--default-cache-len",
         type=str,
         default="auto",
-        help="Initial StaticHybridCache length, or 'auto' (8192 on 8-16GB VRAM with lazy auto-growth to 16K/24K/32K; 16384 on >=22GB).",
+        help="Initial StaticHybridCache length, or 'auto' (4096 on 8-16GB CUDA VRAM with lazy auto-growth to 8K/16K/24K/32K; 16384 on >=22GB).",
     )
     p_serve.add_argument(
         "--max-cache-len",
@@ -749,6 +758,8 @@ def main(argv: list[str] | None = None) -> int:
             srv_argv.extend(["--api-key", str(args.api_key)])
         if args.quant_vision:
             srv_argv.append("--quant-vision")
+        if args.keep_bf16_lm_head:
+            srv_argv.append("--keep-bf16-lm-head")
         if args.no_cuda_graph:
             srv_argv.append("--no-cuda-graph")
         if args.no_ui:
