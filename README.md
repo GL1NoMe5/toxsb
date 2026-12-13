@@ -11,9 +11,9 @@ Designed for local development and coding agent harnesses (**Hermes, OpenCode, C
 
 ## Evaluation & Local Throughput
 
-![ToxSB Evaluation & Local 4-Bit Runtime Summary](./assets/toxsb_benchmarks_table.png)
+![ToxSB Evaluation & Local 4-Bit Runtime Summary](https://raw.githubusercontent.com/GL1NoMe5/toxsb/main/assets/toxsb_benchmarks_table.png)
 
-![ToxSB Benchmark Progression & Speed vs Accuracy](./assets/toxsb_capability_charts.png)
+![ToxSB Benchmark Progression & Speed vs Accuracy](https://raw.githubusercontent.com/GL1NoMe5/toxsb/main/assets/toxsb_capability_charts.png)
 
 Sanitized per-task evaluation logs (`Pure BF16` and local 4-bit verification) are included in [`benchmarks/`](./benchmarks/README.md).
 

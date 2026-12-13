@@ -5,14 +5,14 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "toxsb"
 version = "1.0.0"
-description = "ToxSB (SnowBall MoE) — modular zero-forgetting multimodal coding models & fast local OpenAI server"
+description = "ToxSB — modular zero-forgetting multimodal coding & repository-agent models with fast local OpenAI server"
 readme = "README.md"
 license = { text = "Apache-2.0" }
 authors = [
     { name = "GL1NoMe5 (ToxGl)" },
 ]
 requires-python = ">=3.10,<3.14"
-keywords = ["toxsb", "snowball-moe", "moe", "qwen3_5", "coding-agent", "openai-server", "local-llm"]
+keywords = ["toxsb", "modular-llm", "moe", "qwen3_5", "coding-agent", "openai-server", "local-llm"]
 classifiers = [
     "License :: OSI Approved :: Apache Software License",
     "Operating System :: OS Independent",
