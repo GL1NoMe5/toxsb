@@ -1,0 +1,350 @@
+{
+  "total": 40,
+  "passed": 40,
+  "accuracy": 1.0,
+  "elapsed_sec": 136.3,
+  "by_category": {
+    "chart_reading": {
+      "passed": 10,
+      "total": 10,
+      "accuracy": 1.0
+    },
+    "diagram_flow": {
+      "passed": 10,
+      "total": 10,
+      "accuracy": 1.0
+    },
+    "ocr_document": {
+      "passed": 10,
+      "total": 10,
+      "accuracy": 1.0
+    },
+    "spatial_shapes": {
+      "passed": 10,
+      "total": 10,
+      "accuracy": 1.0
+    }
+  },
+  "per_item": [
+    {
+      "task_id": "gv_chart_01",
+      "category": "chart_reading",
+      "passed": true,
+      "expected": "Apr",
+      "gen_tokens": 285,
+      "response_tail": "    *   The bar with value 78 corresponds to the label \"Apr\".\n\n5.  **Formulate the final answer:**\n    *   The user requested \"ONLY the exact category label\".\n    *   The label is \"Apr\".\n</think>\n\nApr"
+    },
+    {
+      "task_id": "gv_chart_02",
+      "category": "chart_reading",
+      "passed": true,
+      "expected": "Wed",
+      "gen_tokens": 285,
+      "response_tail": "e largest number.\n    *   This corresponds to the category \"Wed\".\n\n4.  **Formulate the response:**\n    *   The user requested \"ONLY the exact category label\".\n    *   The label is \"Wed\".\n</think>\n\nWed"
+    },
+    {
+      "task_id": "gv_chart_03",
+      "category": "chart_reading",
+      "passed": true,
+      "expected": "C3",
+      "gen_tokens": 335,
+      "response_tail": "gory:**\n    *   The value 112 corresponds to the category \"C3\".\n\n5.  **Formulate the final answer:**\n    *   The user requested \"ONLY the exact category label\".\n    *   The label is \"C3\".\n</think>\n\nC3"
+    },
+    {
+      "task_id": "gv_chart_04",
+      "category": "chart_reading",
+      "passed": true,
+      "expected": "Q4",
+      "gen_tokens": 284,
+      "response_tail": " the largest number.\n    *   This corresponds to the category \"Q4\".\n\n4.  **Formulate the response:**\n    *   The user requested \"ONLY the exact category label\".\n    *   The label is \"Q4\".\n</think>\n\nQ4"
+    },
+    {
+      "task_id": "gv_chart_05",
+      "category": "chart_reading",
+      "passed": true,
+      "expected": "West",
+      "gen_tokens": 289,
+      "response_tail": "**\n    *   The value 26 corresponds to the \"West\" category.\n\n5.  **Formulate the final answer:**\n    *   The user requested \"ONLY the exact category label\".\n    *   The label is \"West\".\n</think>\n\nWest"
+    },
+    {
+      "task_id": "gv_chart_06",
+      "category": "chart_reading",
+      "passed": true,
+      "expected": "Lot2",
+      "gen_tokens": 414,
+      "response_tail": "\n    *   The label is \"Lot2\".\n\n7.  **Final check:** Does \"Lot2\" match the visual evidence? Yes, the green bar is the shortest and has the number 37 on top. The label below it is \"Lot2\".\n</think>\n\nLot2"
+    },
+    {
+      "task_id": "gv_chart_07",
+      "category": "chart_reading",
+      "passed": true,
+      "expected": "Cell3",
+      "gen_tokens": 314,
+      "response_tail": "esponding category:**\n    *   The value 29 corresponds to \"Cell3\".\n\n5.  **Format the output:**\n    *   The user requested \"ONLY the exact category label\".\n    *   The label is \"Cell3\".\n</think>\n\nCell3"
+    },
+    {
+      "task_id": "gv_chart_08",
+      "category": "chart_reading",
+      "passed": true,
+      "expected": "3pm",
+      "gen_tokens": 368,
+      "response_tail": "the x-axis label \"3pm\".\n\n5.  **Formulate the final answer:**\n    *   The user requested \"ONLY the exact category label\".\n    *   The category label is \"3pm\".\n    *   Final output: \"3pm\".\n</think>\n\n3pm"
+    },
+    {
+      "task_id": "gv_chart_09",
+      "category": "chart_reading",
+      "passed": true,
+      "expected": "44",
+      "gen_tokens": 140,
+      "response_tail": ".  **Read the value:** There is a number written directly on top of the green bar. The number is 44.\n4.  **Format the output:** The user requested ONLY the number. So, I will output \"44\".\n</think>\n\n44"
+    },
+    {
+      "task_id": "gv_chart_10",
+      "category": "chart_reading",
+      "passed": true,
+      "expected": "75",
+      "gen_tokens": 142,
+      "response_tail": "w/orange bar.\n3.  **Read the value:** At the top of this bar, there is a number. The number is \"75\".\n4.  **Format the output:** The user requested ONLY the number. So, I will output \"75\".\n</think>\n\n75"
+    },
+    {
+      "task_id": "gv_ocr_01",
+      "category": "ocr_document",
+      "passed": true,
+      "expected": "KLM-8421",
+      "gen_tokens": 124,
+      "response_tail": "ext \"Order ID\".\n3.  **Read the value:** Next to \"Order ID:\", the text is \"KLM-8421\".\n4.  **Format the output:** The user requested ONLY that value. So I will output just \"KLM-8421\".\n</think>\n\nKLM-8421"
+    },
+    {
+      "task_id": "gv_ocr_02",
+      "category": "ocr_document",
+      "passed": true,
+      "expected": "2026-11-18",
+      "gen_tokens": 116,
+      "response_tail": "field:** I need to find the text \"Due Date:\".\n3.  **Read the value:** Next to \"Due Date:\", the text is \"2026-11-18\".\n4.  **Format the output:** The user requested ONLY that value.\n</think>\n\n2026-11-18"
+    },
+    {
+      "task_id": "gv_ocr_03",
+      "category": "ocr_document",
+      "passed": true,
+      "expected": "B17",
+      "gen_tokens": 116,
+      "response_tail": " I need to find the text \"Gate:\".\n3.  **Read the value:** Next to \"Gate:\", the text is \"B17\".\n4.  **Formulate the response:** The user requested ONLY that value. So, I will output \"B17\".\n</think>\n\nB17"
+    },
+    {
+      "task_id": "gv_ocr_04",
+      "category": "ocr_document",
+      "passed": true,
+      "expected": "7.35",
+      "gen_tokens": 198,
+      "response_tail": "\"Operator: Dr. Lin\".\n4.  **Extract the specific value:** The text next to \"pH Level:\" is \"7.35\".\n5.  **Format the output:** The user requested ONLY that value. So, I will output \"7.35\".\n</think>\n\n7.35"
+    },
+    {
+      "task_id": "gv_ocr_05",
+      "category": "ocr_document",
+      "passed": true,
+      "expected": "06",
+      "gen_tokens": 143,
+      "response_tail": "w that \"Coach: 06\".\n4.  **Extract the value:** The text immediately following \"Coach: \" is \"06\".\n5.  **Formulate the response:** The user requested ONLY that value. So I will output \"06\".\n</think>\n\n06"
+    },
+    {
+      "task_id": "gv_ocr_06",
+      "category": "ocr_document",
+      "passed": true,
+      "expected": "MUS-905",
+      "gen_tokens": 126,
+      "response_tail": " text \"Pass Ref:\".\n3.  **Read the value:** Next to \"Pass Ref:\", the text is \"MUS-905\".\n4.  **Formulate the response:** The user requested ONLY that value. So I will output \"MUS-905\".\n</think>\n\nMUS-905"
+    },
+    {
+      "task_id": "gv_ocr_07",
+      "category": "ocr_document",
+      "passed": true,
+      "expected": "SN-6612",
+      "gen_tokens": 124,
+      "response_tail": " the text \"Serial:\".\n3.  **Read the value:** Next to \"Serial:\", the text is \"SN-6612\".\n4.  **Formulate the response:** The user requested ONLY that value. So I will output \"SN-6612\".\n</think>\n\nSN-6612"
+    },
+    {
+      "task_id": "gv_ocr_08",
+      "category": "ocr_document",
+      "passed": true,
+      "expected": "Osaka",
+      "gen_tokens": 112,
+      "response_tail": "d to find the text \"Hub:\".\n3.  **Read the value:** Next to \"Hub:\", the text says \"Osaka\".\n4.  **Formulate the response:** The user requested ONLY that value. So, I will output \"Osaka\".\n</think>\n\nOsaka"
+    },
+    {
+      "task_id": "gv_ocr_09",
+      "category": "ocr_document",
+      "passed": true,
+      "expected": "$890.00",
+      "gen_tokens": 135,
+      "response_tail": "3.  **Read the value:** Below \"Units: 16\", I see \"Balance: $890.00\".\n4.  **Extract the value:** The value is \"$890.00\".\n5.  **Format the output:** The user requested ONLY that value.\n</think>\n\n$890.00"
+    },
+    {
+      "task_id": "gv_ocr_10",
+      "category": "ocr_document",
+      "passed": true,
+      "expected": "785 hPa",
+      "gen_tokens": 204,
+      "response_tail": " km\".\n4.  **Extract the specific value:** The text next to \"Pressure:\" is \"785 hPa\".\n5.  **Format the output:** The user requested \"ONLY that value\". So I will output just \"785 hPa\".\n</think>\n\n785 hPa"
+    },
+    {
+      "task_id": "gv_shape_01",
+      "category": "spatial_shapes",
+      "passed": true,
+      "expected": "3",
+      "gen_tokens": 239,
+      "response_tail": "e. [313, 513, 413, 635] - This is not a red circle.\n4.  **Count:** That makes a total of 3 red circles.\n5.  **Format the output:** The user requested ONLY the integer. So, the answer is 3.\n</think>\n\n3"
+    },
+    {
+      "task_id": "gv_shape_02",
+      "category": "spatial_shapes",
+      "passed": true,
+      "expected": "4",
+      "gen_tokens": 223,
+      "response_tail": "en square. (Count = 4)\n    *   The orange circle is not a green square.\n4.  **Final Count:** There are 4 green squares.\n5.  **Format Output:** The user requested ONLY the integer. So, \"4\".\n</think>\n\n4"
+    },
+    {
+      "task_id": "gv_shape_03",
+      "category": "spatial_shapes",
+      "passed": true,
+      "expected": "circle",
+      "gen_tokens": 128,
+      "response_tail": "ific question:** \"Which shape is on the LEFT side of the image: circle or square?\"\n4.  **Formulate the answer:** The shape on the left is the circle. The user requested only one word.\n</think>\n\ncircle"
+    },
+    {
+      "task_id": "gv_shape_04",
+      "category": "spatial_shapes",
+      "passed": true,
+      "expected": "green",
+      "gen_tokens": 171,
+      "response_tail": "ircle is a shade of green (specifically a teal or turquoise green).\n5.  **Formulate the answer:** The user asks \"yellow or green?\". The color is green. The user requests ONLY one word.\n</think>\n\ngreen"
+    },
+    {
+      "task_id": "gv_shape_05",
+      "category": "spatial_shapes",
+      "passed": true,
+      "expected": "circle",
+      "gen_tokens": 143,
+      "response_tail": "the blue square.\n4.  **Formulate the answer:** The question asks \"Which shape is at the TOP of the image: circle or square?\". The answer is \"circle\". The user requested ONLY one word.\n</think>\n\ncircle"
+    },
+    {
+      "task_id": "gv_shape_06",
+      "category": "spatial_shapes",
+      "passed": true,
+      "expected": "2",
+      "gen_tokens": 159,
+      "response_tail": "d to count the blue squares.\n    *   Square 1 (left)\n    *   Square 2 (middle)\n    *   Total count = 2.\n4.  **Format the output:** The user requested ONLY the integer. So, the answer is 2.\n</think>\n\n2"
+    },
+    {
+      "task_id": "gv_shape_07",
+      "category": "spatial_shapes",
+      "passed": true,
+      "expected": "5",
+      "gen_tokens": 252,
+      "response_tail": "3.  **Count the bottom row:**\n    *   Circle 5 (center bottom): [423, 563, 518, 673]\n4.  **Total count:** 4 + 1 = 5.\n5.  **Final formatting:** The user requested ONLY the integer. So, \"5\".\n</think>\n\n5"
+    },
+    {
+      "task_id": "gv_shape_08",
+      "category": "spatial_shapes",
+      "passed": true,
+      "expected": "blue",
+      "gen_tokens": 142,
+      "response_tail": "e lower down in the image is the blue circle.\n4.  **Determine the color:** The color is blue.\n5.  **Formulate the answer:** The user requested a single word reply. The answer is \"blue\".\n</think>\n\nblue"
+    },
+    {
+      "task_id": "gv_shape_09",
+      "category": "spatial_shapes",
+      "passed": true,
+      "expected": "red",
+      "gen_tokens": 118,
+      "response_tail": "e: Blue.\n3.  **Determine the target:** The user asked for the color of the circle in the CENTER.\n4.  **Formulate the answer:** The center circle is red. The user requested only one word.\n</think>\n\nred"
+    },
+    {
+      "task_id": "gv_shape_10",
+      "category": "spatial_shapes",
+      "passed": true,
+      "expected": "3",
+      "gen_tokens": 126,
+      "response_tail": "A green square.\n    *   Rightmost shape: A blue square.\n3.  **Count:** That makes 1, 2, 3 squares in total.\n4.  **Format output:** The user requested ONLY the integer. So, the answer is 3.\n</think>\n\n3"
+    },
+    {
+      "task_id": "gv_flow_01",
+      "category": "diagram_flow",
+      "passed": true,
+      "expected": "Filter",
+      "gen_tokens": 258,
+      "response_tail": "ox labeled 'Filter'.\n\n3.  **Formulate the answer:**\n    *   The label is \"Filter\".\n    *   The user requested ONLY the exact box label.\n    *   So, the output should be just \"Filter\".\n</think>\n\nFilter"
+    },
+    {
+      "task_id": "gv_flow_02",
+      "category": "diagram_flow",
+      "passed": true,
+      "expected": "Cast",
+      "gen_tokens": 263,
+      "response_tail": " box labeled 'Cast'.\n\n3.  **Formulate the answer:**\n    *   The label in the box is \"Cast\".\n    *   The user requested ONLY the exact box label.\n    *   So, the answer should be \"Cast\".\n</think>\n\nCast"
+    },
+    {
+      "task_id": "gv_flow_03",
+      "category": "diagram_flow",
+      "passed": true,
+      "expected": "Sprout",
+      "gen_tokens": 215,
+      "response_tail": "at the flow: Seed -> Sprout.\n    *   So, the box after 'Seed' is 'Sprout'.\n\n3.  **Formulate the answer:** The user requested \"ONLY the exact box label\".\n    *   The label is \"Sprout\".\n</think>\n\nSprout"
+    },
+    {
+      "task_id": "gv_flow_04",
+      "category": "diagram_flow",
+      "passed": true,
+      "expected": "Pack",
+      "gen_tokens": 215,
+      "response_tail": "llect -> Wash -> Sort -> Pack.\n    *   The box after 'Sort' is 'Pack'.\n\n3.  **Formulate the answer:**\n    *   The user requested \"ONLY the exact box label\".\n    *   The label is \"Pack\".\n</think>\n\nPack"
+    },
+    {
+      "task_id": "gv_flow_05",
+      "category": "diagram_flow",
+      "passed": true,
+      "expected": "Approve",
+      "gen_tokens": 254,
+      "response_tail": "Approve -> Publish.\n    *   The box after 'Review' is 'Approve'.\n\n3.  **Formulate the output:**\n    *   The user requested \"ONLY the exact box label\".\n    *   The label is \"Approve\".\n</think>\n\nApprove"
+    },
+    {
+      "task_id": "gv_flow_06",
+      "category": "diagram_flow",
+      "passed": true,
+      "expected": "Store",
+      "gen_tokens": 257,
+      "response_tail": "he box labeled 'Store'.\n\n3.  **Formulate the answer:**\n    *   The label is \"Store\".\n    *   The user requested ONLY the exact box label.\n    *   So, the output should be just \"Store\".\n</think>\n\nStore"
+    },
+    {
+      "task_id": "gv_flow_07",
+      "category": "diagram_flow",
+      "passed": true,
+      "expected": "Heat",
+      "gen_tokens": 244,
+      "response_tail": "Measure -> Mix -> Heat -> Cool.\n    *   The box after 'Mix' is 'Heat'.\n\n3.  **Formulate the answer:**\n    *   The user requested \"ONLY the exact box label\".\n    *   The label is \"Heat\".\n</think>\n\nHeat"
+    },
+    {
+      "task_id": "gv_flow_08",
+      "category": "diagram_flow",
+      "passed": true,
+      "expected": "Label",
+      "gen_tokens": 254,
+      "response_tail": "'.\n\n3.  **Formulate the answer:**\n    *   The requested label is \"Label\".\n    *   The user requested \"ONLY the exact box label\".\n    *   So, the output should be just the word \"Label\".\n</think>\n\nLabel"
+    },
+    {
+      "task_id": "gv_flow_09",
+      "category": "diagram_flow",
+      "passed": true,
+      "expected": "Report",
+      "gen_tokens": 260,
+      "response_tail": "ox labeled 'Report'.\n\n3.  **Formulate the answer:**\n    *   The label is \"Report\".\n    *   The user requested ONLY the exact box label.\n    *   So, the output should be just \"Report\".\n</think>\n\nReport"
+    },
+    {
+      "task_id": "gv_flow_10",
+      "category": "diagram_flow",
+      "passed": true,
+      "expected": "Polish",
+      "gen_tokens": 259,
+      "response_tail": "eled 'Polish'.\n\n3.  **Formulate the answer:**\n    *   The label in the box is \"Polish\".\n    *   The user requested ONLY the exact box label.\n    *   So, the answer should be \"Polish\".\n</think>\n\nPolish"
+    }
+  ]
+}

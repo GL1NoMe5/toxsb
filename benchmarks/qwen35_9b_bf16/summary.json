@@ -1,0 +1,96 @@
+{
+  "model_id": "Qwen/Qwen3.5-9B",
+  "dtype": "torch.bfloat16",
+  "params": 9409813744,
+  "gpu": "NVIDIA A100-SXM4-40GB",
+  "protocol": {
+    "do_sample": false,
+    "enable_thinking": true,
+    "swe_repocli": {
+      "max_turns": 10,
+      "read_file_max_lines": 220,
+      "max_seq_len": 10240,
+      "turn1_max_new": 1536,
+      "later_max_new": 1024
+    },
+    "frontend_playwright_96": {
+      "max_new_tokens": 4096
+    },
+    "general_vision_40": {
+      "max_new_tokens": 512
+    },
+    "mceval_c_50": {
+      "max_new_tokens": 4096
+    },
+    "xcodeeval_c_120": {
+      "max_new_tokens": 2304,
+      "seed": 42
+    },
+    "humaneval_plus_164": {
+      "max_new_tokens": 4096
+    },
+    "multiple_ts_159": {
+      "max_new_tokens": 4096
+    },
+    "bigcodebench_hard_148": {
+      "max_new_tokens": 3072
+    }
+  },
+  "table_11_metrics": {
+    "swe_verified_real_48": {
+      "passed": 10,
+      "total": 48,
+      "pct": 20.83
+    },
+    "repocli_48": {
+      "passed": 29,
+      "total": 48,
+      "pct": 60.42
+    },
+    "screenshot_to_ui_24": {
+      "passed": 7,
+      "total": 24,
+      "pct": 29.17
+    },
+    "frontend_anti_slop_96": {
+      "passed": 36,
+      "total": 96,
+      "pct": 37.5
+    },
+    "wcag_accessibility_96": {
+      "passed": 35,
+      "total": 96,
+      "pct": 36.46
+    },
+    "general_vision_40": {
+      "passed": 40,
+      "total": 40,
+      "pct": 100.0
+    },
+    "mceval_c_50": {
+      "passed": 31,
+      "total": 50,
+      "pct": 62.0
+    },
+    "xcodeeval_c_120": {
+      "passed": 12,
+      "total": 120,
+      "pct": 10.0
+    },
+    "humaneval_plus_164": {
+      "passed": 144,
+      "total": 164,
+      "pct": 87.8
+    },
+    "multiple_ts_159": {
+      "passed": 142,
+      "total": 159,
+      "pct": 89.31
+    },
+    "bigcodebench_hard_148": {
+      "passed": 35,
+      "total": 148,
+      "pct": 23.65
+    }
+  }
+}
