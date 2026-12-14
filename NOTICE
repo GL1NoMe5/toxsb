@@ -1,5 +1,5 @@
 ToxSB (SnowBall MoE)
-Copyright 2026 GL1NoMe5 (ToxGl) — ToxSB Author
+Copyright 2026 ToxGL — ToxSB Author
 
 This product is licensed under the Apache License, Version 2.0 (see LICENSE).
 
@@ -11,5 +11,5 @@ Third-Party Model & Software Attribution:
   of Qwen/Qwen3.5-4B and add modular SnowBall MoE experts and causal state routers.
 
 Name Policy:
-- The name "ToxSB" is reserved for official releases by GL1NoMe5 / ToxGl.
+- The name "ToxSB" is reserved for official releases by ToxGL.
   Derivative models or fine-tunes should be clearly labeled as "based on ToxSB".

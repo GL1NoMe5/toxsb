@@ -5,15 +5,15 @@
 Designed for local development and coding agent harnesses (**Hermes, OpenCode, Cline, Roo Code, Continue, Aider**) with **zero C++ compilation** — physically verified on **NVIDIA CUDA** (**Native Windows without WSL** and **Linux**), with **experimental** support for **AMD ROCm** and **macOS Apple Silicon MPS**.
 
 * **Model Weights (`Gen 1` – `Gen 4`):** [huggingface.co/ToxGl](https://huggingface.co/ToxGl)
-* **Source, Inference Engine & Evaluation Logs:** [github.com/GL1NoMe5/toxsb](https://github.com/GL1NoMe5/toxsb)
+* **Source, Inference Engine & Evaluation Logs:** [github.com/ToxGL/toxsb](https://github.com/ToxGL/toxsb)
 
 ---
 
 ## Evaluation & Local Throughput
 
-![ToxSB Evaluation & Local 4-Bit Runtime Summary](https://raw.githubusercontent.com/GL1NoMe5/toxsb/main/assets/toxsb_benchmarks_table.png)
+![ToxSB Evaluation & Local 4-Bit Runtime Summary](https://raw.githubusercontent.com/ToxGL/toxsb/main/assets/toxsb_benchmarks_table.png)
 
-![ToxSB Benchmark Progression & Speed vs Accuracy](https://raw.githubusercontent.com/GL1NoMe5/toxsb/main/assets/toxsb_capability_charts.png)
+![ToxSB Benchmark Progression & Speed vs Accuracy](https://raw.githubusercontent.com/ToxGL/toxsb/main/assets/toxsb_capability_charts.png)
 
 Sanitized per-task evaluation logs (`Pure BF16` and local 4-bit verification) are included in [`benchmarks/`](./benchmarks/README.md).
 
@@ -135,5 +135,5 @@ model = AutoModelForImageTextToText.from_pretrained(
 ## License, Name Policy & Responsible Use
 
 * **License & Attribution:** Released under the **Apache 2.0 License** ([LICENSE](./LICENSE), [NOTICE](./NOTICE)). Built atop the frozen base weights of **[Qwen/Qwen3.5-4B](https://huggingface.co/Qwen/Qwen3.5-4B)** (Apache 2.0).
-* **Name Policy:** The name **`ToxSB`** is reserved exclusively for official releases by **`GL1NoMe5` / `ToxGl`**. Derivative models, merges, or fine-tunes must use a different name and may state **"based on ToxSB"**.
+* **Name Policy:** The name **`ToxSB`** is reserved exclusively for official releases by **`ToxGL`**. Derivative models, merges, or fine-tunes must use a different name and may state **"based on ToxSB"**.
 * **Responsible Use:** As an ethical request (without modifying or restricting the Apache 2.0 license), please do not use ToxSB to build malware, exploits, or unauthorized intrusion tooling, and please do not distribute safety-stripped versions under the `ToxSB` name.
